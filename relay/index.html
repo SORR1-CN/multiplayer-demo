@@ -38,7 +38,7 @@
 canvas{cursor:crosshair}body,.overlay{background:radial-gradient(ellipse at 20% 15%,#153658,transparent 55%),radial-gradient(ellipse at 95% 90%,#502433,transparent 55%),#080f20}
 .card{background:#101a30;max-width:460px;gap:10px;border-color:#354562;box-shadow:0 25px 80px #02071299}
 .card h1{font-size:33px;font-style:italic;letter-spacing:3px;color:#59e3ff}
-.card h1:after{content:" // 02";color:#ff795a}
+.card h1:after{content:" // 03";color:#ff795a}
 button,#enterBtn{border-radius:9px}#enterBtn,#solo{padding:12px;font-size:16px}
 #enterBtn{background:#52e3ff}input{min-width:0}
 #pad,#fire{display:none;touch-action:none;user-select:none;-webkit-user-select:none;position:fixed;bottom:30px;border-radius:50%;background:#192a49bc;border:2px solid #6489ad;width:110px;height:110px;align-items:center;justify-content:center}
@@ -67,12 +67,12 @@ button,#enterBtn{border-radius:9px}#enterBtn,#solo{padding:12px;font-size:16px}
     </div>
   </div>
   <canvas id="game" width="960" height="600"></canvas>
-  <div class="hint">鼠标指引行进方向，左键开火　·　也可用 WASD + 空格　·　反弹会误伤自己，场上最多 4 发　·　拾取即生效，新技能替换旧技能<br>手机建议横屏，左侧摇杆控制方向，右侧按住连发。<button id="mute" class="ghost">静音</button> <button onclick="location.reload()" class="ghost">返回大厅</button></div><div id="pad"><i></i></div><div id="fire">发射</div>
+  <div class="hint">页面内移动鼠标引导方向，左键开火　·　也可用 WASD + 空格　·　反弹会误伤自己，场上最多 4 发　·　拾取即生效，新技能替换旧技能<br>手机建议横屏，左侧摇杆控制方向，右侧按住连发。<button id="mute" class="ghost">静音</button> <button onclick="location.reload()" class="ghost">返回大厅</button></div><div id="pad"><i></i></div><div id="fire">发射</div>
 
   <div class="overlay" id="overlay">
     <div class="card">
       <h1>折光战车</h1>
-      <p id="overlayHint">随机迷阵 · 2 至 6 人弹射混战  /  先得 5 分获胜。进入房间后复制邀请给好友，或先挑战训练机。</p>
+      <p id="overlayHint">随机迷阵 · 2 至 6 人弹射混战  /  最后一人躲过 2 秒余弹得 1 分，中弹平局，先得 5 分获胜。进入房间后复制邀请给好友，或先挑战训练机。</p>
       <label class="field">房间号
         <input id="roomInput" maxlength="12" autocomplete="off">
       </label>
@@ -580,7 +580,7 @@ function sync(){
  if(pair!==next){pair=next;side=ids.indexOf(myId);round=0;start([0,0]);lastSend='';dirty=true}
  $('whoami').textContent=!next?(ids.length>6?'房间超过六人，请多余玩家退出':'等待对手 · 请确认密码与线路一致'):'你是'+names[side]+'方 · '+myName+'  /  '+(solo?'训练机':ids.filter(id=>id!==myId).map(id=>players.get(id).name).join('、'))
 }
-let seed=0,graph=[],drops=[],nextDrop=0,bulletId=0,visual=[],trails=new Map(),elapsed=0
+let grace=0,seed=0,graph=[],drops=[],nextDrop=0,bulletId=0,visual=[],trails=new Map(),elapsed=0
 const skills=['','盾','速','连'],ink=['','#62efff','#aff879','#ffd065']
 const cell=k=>({x:80+k%9*100,y:130+Math.floor(k/9)*100})
 const tile=p=>clamp(Math.round((p.x-80)/100),0,8)+9*clamp(Math.round((p.y-130)/100),0,4)
@@ -627,23 +627,32 @@ function pathAngle(p,to){
  return Math.atan2(n.y-p.y,n.x-p.x)
 }
 function start(score){
- round++;seed=crypto.getRandomValues(new Uint32Array(1))[0];layout();elapsed=0;visual=[];trails.clear();drops=[];sparks=[];shots=[];phase=2.5;winner=-1;dirty=true
+ resetInput();grace=0;round++;seed=crypto.getRandomValues(new Uint32Array(1))[0];layout();elapsed=0;visual=[];trails.clear();drops=[];sparks=[];shots=[];phase=2.5;winner=-1;dirty=true
  tanks=Array.from({length:Math.max(2,roster.length)},(_,i)=>({x:i%2?870:90,y:[330,330,125,535,535,125][i],a:i%2*PI,s:score[i]||0,cd:0,dead:false,k:0,buff:0}))
- supply();supply();heard=roster.map(id=>players.get(id)?.n||0)
+ supply();supply();heard=Array(tanks.length).fill(0)
 }
 function burst(x,y,c,n){
  for(let i=0;i<n;i++){let a=Math.random()*PI*2,v=40+Math.random()*160;sparks.push({x,y,c,u:v*Math.cos(a),v:v*Math.sin(a),t:.15+Math.random()*.3})}
 }
 function collision(x,y,r){return walls.some(([l,t,w,h])=>x>l-r&&x<l+w+r&&y>t-r&&y<t+h+r)}
 let stick=null,holding=false,target=null
+function active(){return !!pair&&!grace&&phase===0&&winner<0&&!tanks[side]?.dead}
+function resetInput(){
+ for(let k in keys)keys[k]=0
+ holding=false;stick=null;target=null;fireNo=0
+ if(pad.firstChild)pad.firstChild.style.transform=''
+}
 function point(e){
- if(e.pointerType!=='mouse')return
+ if(e.pointerType!=='mouse'||!pair||winner!==-1)return
  let r=canvas.getBoundingClientRect()
  target={x:(e.clientX-r.left)*960/r.width,y:(e.clientY-r.top)*600/r.height}
 }
-canvas.onpointermove=point
-canvas.onpointerleave=()=>target=null
-canvas.onpointerdown=e=>{if(e.pointerType==='mouse'&&e.button===0){point(e);holding=true;fireNo++}}
+addEventListener('pointermove',point)
+addEventListener('pointerout',e=>{if(e.pointerType==='mouse'&&!e.relatedTarget){target=null;holding=false}})
+addEventListener('pointerdown',e=>{
+ if(e.pointerType!=='mouse'||e.button!==0||!active()||e.target.closest('button,input,a,#pad,#fire'))return
+ point(e);holding=true;fireNo++
+})
 addEventListener('pointerup',e=>{if(e.pointerType==='mouse')holding=false})
 addEventListener('pointercancel',e=>{if(e.pointerType==='mouse')holding=false})
 
@@ -656,7 +665,7 @@ function control(){
  if(stick&&pair){aim=stick.a;let diff=stick.a-tanks[side].a;v=clamp(Math.atan2(Math.sin(diff),Math.cos(diff))*4,-1,1);u=stick.thrust}
  return {u,v,aim,f:!!keys[' ']||holding,n:fireNo}
 }
-addEventListener('keydown',e=>{if(!solo&&!entered)return;let k=e.key.toLowerCase();if(k===' '||k.startsWith('arrow'))e.preventDefault();if(k===' '&&!keys[k])fireNo++;keys[k]=1})
+addEventListener('keydown',e=>{if(!solo&&!entered)return;let k=e.key.toLowerCase();if(k===' '||k.startsWith('arrow'))e.preventDefault();if(k===' '){if(!active()||e.repeat)return;if(!keys[k])fireNo++}keys[k]=1})
 addEventListener('keyup',e=>keys[e.key.toLowerCase()]=0)
 addEventListener('blur',()=>{for(let k in keys)keys[k]=0;holding=false;stick=null;target=null})
 let pad=$('pad'),fire=$('fire')
@@ -664,7 +673,7 @@ pad.onpointerdown=e=>{pad.setPointerCapture(e.pointerId);steer(e)}
 function steer(e){let r=pad.getBoundingClientRect(),x=e.clientX-r.left-r.width/2,y=e.clientY-r.top-r.height/2;stick=Math.hypot(x,y)>7?{a:Math.atan2(y,x),thrust:clamp((Math.hypot(x,y)-7)/26,.18,1)}:null;pad.firstChild.style.transform='translate('+clamp(x,-30,30)+'px,'+clamp(y,-30,30)+'px)'}
 pad.onpointermove=e=>{if(pad.hasPointerCapture(e.pointerId))steer(e)}
 pad.onlostpointercapture=()=>{stick=null;pad.firstChild.style.transform=''}
-fire.onpointerdown=e=>{fire.setPointerCapture(e.pointerId);holding=true;fireNo++}
+fire.onpointerdown=e=>{if(!active())return;fire.setPointerCapture(e.pointerId);holding=true;fireNo++}
 fire.onlostpointercapture=()=>holding=false
 function drive(p,c,dt){
  let speed=(p.k===2?205:155)*c.u
@@ -687,25 +696,32 @@ function bot(p){
  let z=angle-p.a
  return {v:clamp(Math.atan2(Math.sin(z),Math.cos(z))*3,-1,1),u:Math.cos(z)>.8&&(!clear||d>200)?1:0,f:clear?Math.cos(z)>.997:false}
 }
+function settle(i){
+ winner=i;grace=0;shots=[];resetInput();dirty=true
+ if(i>=0)tanks[i].s++
+ phase=i>=0&&tanks[i].s===5?4:1.8
+}
 function tick(dt){
  if(!pair)return
- if(phase>0){if(side===0){phase=Math.max(0,phase-dt);if(!phase&&winner>=0)start(tanks.some(p=>p.s>=5)?[0,0]:tanks.map(p=>p.s))}return}
+ if(phase>0){if(side===0){phase=Math.max(0,phase-dt);if(!phase&&winner!==-1)start(tanks.some(p=>p.s>=5)?[0,0]:tanks.map(p=>p.s))}return}
  if(side){if(!tanks[side].dead)drive(tanks[side],control(),dt);return}
  
+ const closing=grace>0
  elapsed+=dt
- if((nextDrop-=dt)<=0)supply()
+ if(!closing&&(nextDrop-=dt)<=0)supply()
  tanks.forEach((p,i)=>{
  if(p.dead)return
  if((p.buff=Math.max(0,p.buff-dt))===0)p.k=0
  let index=drops.findIndex(d=>Math.hypot(d.x-p.x,d.y-p.y)<32)
- if(index>=0){
+ if(!closing&&index>=0){
   p.k=drops.splice(index,1)[0].k;p.buff=p.k===1?9:6;burst(p.x,p.y,ink[p.k],20);tone(950,.18)
  }
  let c=i?(solo?bot(p):players.get(roster[i])):control()
+ if(i&&!solo&&c.inputSeed!==seed)return
  drive(p,c,dt);p.cd=Math.max(0,p.cd-dt)
  let tap=!(solo&&i)&&c.n!==heard[i]
  if(tap)heard[i]=c.n
- if((c.f||tap)&&!p.cd&&shots.filter(b=>b.i===i).length<4){
+ if(!closing&&(c.f||tap)&&!p.cd&&shots.filter(b=>b.i===i).length<4){
  let u=Math.cos(p.a),v=Math.sin(p.a)
  shots.push({id:++bulletId,i,x:p.x+u*10,y:p.y+v*10,u:u*315,v:v*315,t:0,b:0});p.cd=(i&&solo?1.05:.46)*(p.k===3?.42:1);tone(245)
  }
@@ -721,18 +737,26 @@ function tick(dt){
  if(p.dead)continue
  if(q.i===i&&!q.b&&q.t<.13)continue
  if(Math.hypot(p.x-q.x,p.y-q.y)<21){
- if(p.k===1){p.k=0;p.buff=0;q.t=9;burst(p.x,p.y,ink[1],24);tone(600);continue bullets}
- p.dead=true;q.t=9;let alive=tanks.filter(t=>!t.dead);if(alive.length===1){winner=tanks.indexOf(alive[0]);tanks[winner].s++;phase=tanks[winner].s===5?4:1.85}
- burst(p.x,p.y,C[i],55);tone(115,.4);dirty=true;if(winner>=0)return;continue bullets
+ if(!grace&&p.k===1){p.k=0;p.buff=0;q.t=9;burst(p.x,p.y,ink[1],24);tone(600);continue bullets}
+ p.dead=true;q.t=9
+ burst(p.x,p.y,C[i],55);tone(115,.4);dirty=true
+ const alive=tanks.filter(t=>!t.dead)
+ if(!alive.length){settle(-2);return}
+ if(alive.length===1){
+  grace=2;drops=[]
+  if(alive[0].k===1){alive[0].k=0;alive[0].buff=0}
+ }
+ continue bullets
  }
  }
  }
  shots=shots.filter(q=>q.t<5&&q.b<9)
+ if(closing&&(grace=Math.max(0,grace-dt))<1e-8)settle(tanks.findIndex(t=>!t.dead))
 }
 async function sendGame(kind){
  if(!transportReady()||solo)return
- const c=control(), data={game:'arc2',seq:++seq,name:myName,...c,pair}
- if(pair&&!side)Object.assign(data,{seed,drops,round,phase,winner,tanks,shots})
+ const c=control(), data={game:'arc3',seq:++seq,name:myName,...c,pair,inputSeed:seed}
+ if(pair&&!side)Object.assign(data,{grace,seed,drops,round,phase,winner,tanks,shots})
  // Bound encrypted snapshot size under the relay's 8192-byte limit.
  const packed=JSON.parse(JSON.stringify(data,(k,v)=>typeof v==='number'&&!Number.isInteger(v)?Math.round(v*1000)/1000:v))
  sendFrame(kind,await encryptJSON(aesKey,packed),kind==='state')
@@ -744,17 +768,19 @@ async function onFrame(kind,id,payload){
  if(id===myId||kind==='star')return
  if(kind==='leave'||!payload.length){players.delete(id);sync();return}
  let d=await decryptJSON(aesKey,payload), prev=players.get(id)
- if(d.game!=='arc2'||!Number.isSafeInteger(d.seq)||prev&&prev.seq>=d.seq||!prev&&players.size>=8)return
- players.set(id,{seq:d.seq,name:String(d.name).slice(0,16),seen:performance.now(),aim:Number.isFinite(d.aim)?d.aim:null,u:clamp(+d.u||0,-1,1),v:clamp(+d.v||0,-1,1),f:!!d.f,n:d.n});sync()
+ if(d.game!=='arc3'||!Number.isSafeInteger(d.seq)||prev&&prev.seq>=d.seq||!prev&&players.size>=8)return
+ players.set(id,{inputSeed:d.inputSeed,seq:d.seq,name:String(d.name).slice(0,16),seen:performance.now(),aim:Number.isFinite(d.aim)?d.aim:null,u:clamp(+d.u||0,-1,1),v:clamp(+d.v||0,-1,1),f:!!d.f,n:d.n});sync()
  if(!prev)publishState()
  if(id!==roster[0]||!side||!pair||pair!==d.pair||!Array.isArray(d.tanks)||d.tanks.length!==roster.length||!Array.isArray(d.shots)||d.shots.length>24)return
- if(!Number.isSafeInteger(d.round)||d.round<1||!Number.isFinite(d.phase)||!Number.isInteger(d.winner)||d.winner< -1||d.winner>=roster.length)return
+ if(!Number.isSafeInteger(d.round)||d.round<1||!Number.isFinite(d.phase)||!Number.isInteger(d.winner)||!Number.isFinite(d.grace)||d.grace<0||d.grace>2||d.winner< -2||d.winner>=roster.length)return
  if(![...d.tanks,...d.shots].every(p=>p.x>=0&&p.x<=960&&p.y>=0&&p.y<=600&&Number.isFinite(p.x)&&Number.isFinite(p.y)))return
  if(!d.tanks.every(p=>Number.isFinite(p.a)&&Number.isSafeInteger(p.s))||!d.shots.every(q=>Number.isInteger(q.i)&&q.i>=0&&q.i<roster.length&&Number.isSafeInteger(q.id)&&Number.isFinite(q.u)&&Number.isFinite(q.v)))return
  if(!Number.isInteger(d.seed)||d.seed<0||d.seed>4294967295||!Array.isArray(d.drops)||d.drops.length>3||
  !d.drops.every(p=>Number.isFinite(p.x)&&Number.isFinite(p.y)&&[1,2,3].includes(p.k))||
  !d.tanks.every(p=>[0,1,2,3].includes(p.k)&&Number.isFinite(p.buff)))return
- if(d.round!==round||d.seed!==seed){seed=d.seed;round=d.round;layout();visual=[];trails.clear();sparks=[]}
+ grace=d.grace
+ if(d.winner!==-1&&winner===-1)resetInput()
+ if(d.round!==round||d.seed!==seed){resetInput();lastSend='';seed=d.seed;round=d.round;layout();visual=[];trails.clear();sparks=[]}
  drops=d.drops
  d.tanks.forEach((p,i)=>{if(p.k&&!tanks[i].k){burst(p.x,p.y,ink[p.k],20);tone(950,.18)}})
  d.tanks.forEach((p,i)=>{if(p.dead&&!tanks[i].dead){burst(p.x,p.y,C[i],55);tone(115,.4)}})
@@ -788,7 +814,7 @@ function draw(dt){
  label(names[i]+' '+p.s+(i===side?' ◀':''),x,30,20,p.dead?'#64728b':C[i])
  for(let k=0;k<4;k++)box(x-30+k*16,40,12,6,k<4-shots.filter(b=>b.i===i).length?C[i]:'#33405a',2)
  })
- label('迷阵 '+String(seed%1000).padStart(3,'0')+'   /   第 '+round+' 局   ·   先得 5 分',786,37,18,'#c5d4ef')
+ label(grace>0?'躲避余弹   '+grace.toFixed(1)+' 秒   ·   中弹平局':'迷阵 '+String(seed%1000).padStart(3,'0')+'   /   第 '+round+' 局   ·   先得 5 分',786,37,18,grace>0?'#ffda63':'#c5d4ef')
  for(let [x,y,w,h] of walls){box(x-2,y+3,w+4,h+4,'#070d1e',4);box(x,y,w,h,'#455979',3);box(x,y,w,3,'#819aba',1);box(x+2,y+3,3,h-5,'#596f90')}
  for(let d of drops){
  let color=ink[d.k];g.shadowColor=color;g.shadowBlur=10
@@ -810,8 +836,8 @@ function draw(dt){
  for(let p of sparks){p.x+=p.u*dt;p.y+=p.v*dt;box(p.x,p.y,4,4,p.c)}
  if(!pair||phase>0){
  box(296,282,368,96,'#071025ee',12)
- label(!pair?(players.size>5?'房间已超员':'等待另一位玩家'):winner<0?'准备   '+Math.ceil(phase):names[winner]+'方'+(tanks[winner].s===5?' 赢得比赛！':' 得分！'),480,325,28,winner<0?'#ffde7b':C[winner])
- label(!pair?'请核对房间号、密码和线路':winner<0?'盾 · 抵挡一次　速 · 加速　连 · 连发':'下一局自动开始',480,356,16,'#b4c5df')
+ label(!pair?(players.size>5?'房间已超员':'等待另一位玩家'):winner===-2?'平局　无人得分':winner<0?'准备   '+Math.ceil(phase):names[winner]+'方 +1'+(tanks[winner].s===5?'　赢得比赛！':''),480,325,28,winner<0?'#ffde7b':C[winner])
+ label(!pair?'请核对房间号、密码和线路':winner===-1?'盾 · 抵挡一次　速 · 加速　连 · 连发':'结算 '+Math.ceil(phase)+' 秒　·　下一局自动开始',480,356,16,'#b4c5df')
  }
 }
 start([0,0])
@@ -825,10 +851,12 @@ function frame(now){
 requestAnimationFrame(frame)
 setInterval(()=>{
  if(!entered||!pair)return
- let marker=JSON.stringify(side?control():[tanks,shots,phase,winner,drops])
+ let marker=JSON.stringify(side?[seed,control()]:[tanks,shots,phase,winner,drops,grace])
  if(marker!==lastSend||dirty){sendGame('pos');lastSend=marker;dirty=false}
 },1000/15)
 setInterval(()=>{if(entered){publishState();publishPing()}},1000)
+
+
 
 
 

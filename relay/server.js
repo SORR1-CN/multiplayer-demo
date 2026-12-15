@@ -123,7 +123,7 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/healthz') {
     let conns = 0;
     for (const r of rooms.values()) conns += r.conns.size;
-    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
     res.end(JSON.stringify({ ok: true, rooms: rooms.size, conns }));
     return;
   }

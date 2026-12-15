@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+<!-- 联机小方块 v2: 国内 broker 优先 + 延迟自测 + 位置/状态分通道 -->
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
@@ -19,14 +20,19 @@
   .hint { font-size: 13px; color: #8b92ab; text-align: center; line-height: 1.7; max-width: 960px; }
   #status.ok { color: #06d6a0; }
   #status.bad { color: #ef476f; }
-  .overlay { position: fixed; inset: 0; background: rgba(8,10,16,.82); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 10; }
-  .card { width: 100%; max-width: 400px; background: #171c2b; border: 1px solid #2b3249; border-radius: 18px; padding: 22px; display: flex; flex-direction: column; gap: 14px; }
+  .overlay { position: fixed; inset: 0; background: rgba(8,10,16,.82); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 10; overflow-y: auto; }
+  .card { width: 100%; max-width: 420px; background: #171c2b; border: 1px solid #2b3249; border-radius: 18px; padding: 22px; display: flex; flex-direction: column; gap: 14px; margin: auto; }
   .card h1 { font-size: 19px; }
   .card p { font-size: 13px; color: #aab0c4; line-height: 1.7; }
   .field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: #aab0c4; }
   .field input { background: #10131c; border: 1px solid #2b3249; color: #e8eaf2; border-radius: 10px; padding: 10px 12px; font-size: 15px; outline: none; width: 100%; }
   .row { display: flex; gap: 8px; }
   .row input { flex: 1; }
+  .brokerRow { display: flex; gap: 8px; }
+  .brokerBtn { flex: 1; background: #10131c; color: #aab0c4; border: 1px solid #2b3249; border-radius: 12px; padding: 10px 8px; font-size: 13px; font-weight: 400; line-height: 1.6; }
+  .brokerBtn b { display: block; font-size: 15px; color: #e8eaf2; }
+  .brokerBtn.sel { border-color: #ffd166; color: #ffd166; }
+  .brokerBtn.sel b { color: #ffd166; }
   .hidden { display: none !important; }
 </style>
 </head>
@@ -37,15 +43,19 @@
       <span class="pill">房间 <b id="roomCode">----</b></span>
       <span class="pill">在线 <b id="count">0</b> 人</span>
       <span class="pill">延迟 <b id="ping">--</b> ms</span>
+      <span class="pill" id="brokerPill">线路 --</span>
       <span class="pill" id="status">未进入</span>
     </div>
   </div>
   <div class="bar">
     <div class="meta"><span id="whoami"></span></div>
-    <button id="copyBtn" class="ghost">复制邀请（链接+密码）</button>
+    <div class="meta">
+      <button id="reportBtn" class="ghost">复制延迟报告</button>
+      <button id="copyBtn" class="ghost">复制邀请（链接+密码）</button>
+    </div>
   </div>
   <canvas id="game" width="960" height="600"></canvas>
-  <div class="hint">WASD / 方向键移动，手机按住拖动，吃星星得分。<br>房间消息经密码派生密钥加密后才发出：没有密码的人即使截获流量也读不出内容、进不了房间。如果一直只有你一个人，多半是密码和朋友输的不一致。</div>
+  <div class="hint">WASD / 方向键移动，手机按住拖动，吃星星得分。<br>房间消息经密码派生密钥加密后才发出：没有密码的人即使截获流量也读不出内容、进不了房间。如果一直只有你一个人，多半是密码和朋友输的不一致，或者两人线路不一致（看顶部「线路」是否相同）。</div>
 
   <div class="overlay" id="overlay">
     <div class="card">
@@ -63,6 +73,12 @@
       <label class="field">昵称
         <input id="nameInput" maxlength="16" autocomplete="off" placeholder="你的名字">
       </label>
+      <div class="field">联机线路（已自动测速，选快的；两人必须选同一条）
+        <div class="brokerRow">
+          <button class="brokerBtn" id="broker-cn" type="button"><b>国内线路</b><span>测速中…</span></button>
+          <button class="brokerBtn" id="broker-global" type="button"><b>全球线路</b><span>测速中…</span></button>
+        </div>
+      </div>
       <button id="enterBtn">进入房间</button>
     </div>
   </div>
@@ -70,24 +86,35 @@
 <script>
 'use strict';
 const ARENA = { w: 960, h: 600 };
-const BROKERS = [
-  'wss://broker.emqx.io:8084/mqtt',
-  'wss://broker-cn.emqx.io:8084/mqtt',
-];
+const BROKERS = {
+  cn: { name: '国内线路', url: 'wss://broker-cn.emqx.io:8084/mqtt' },
+  global: { name: '全球线路', url: 'wss://broker.emqx.io:8084/mqtt' },
+};
 const COLORS = ['#ffd166', '#06d6a0', '#ef476f', '#4cc9f0', '#f78c6b', '#b388ff', '#80ed99', '#ff9f1c'];
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const rand = (n, chars) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => chars[b % chars.length]).join('');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 let room = (params.get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
 const isGuest = !!room;
 if (!room) room = rand(6, 'ABCDEFGHJKMNPQRSTUVWXYZ23456789');
+let brokerKey = BROKERS[params.get('broker')] ? params.get('broker') : 'cn';
 $('roomInput').value = room;
 $('roomCode').textContent = room;
 $('nameInput').value = localStorage.getItem('mp-name') || '';
 $('passInput').value = localStorage.getItem('mp-pass-' + room) || (isGuest ? '' : rand(10, 'abcdefghjkmnpqrstuvwxyz23456789'));
-if (isGuest) $('overlayHint').textContent = '朋友邀请你进房间，输入他给你的房间密码，两人密码一致才能看见彼此。';
+if (isGuest) $('overlayHint').textContent = '朋友邀请你进房间，输入他给你的房间密码，两人密码一致才能看见彼此。线路已按邀请链接选好，不要改。';
 $('genPass').onclick = () => { $('passInput').value = rand(12, 'abcdefghjkmnpqrstuvwxyz23456789'); };
+
+function selectBroker(key) {
+  brokerKey = key;
+  for (const k of Object.keys(BROKERS)) $('broker-' + k).classList.toggle('sel', k === key);
+  $('brokerPill').textContent = '线路 ' + BROKERS[key].name;
+}
+$('broker-cn').onclick = () => selectBroker('cn');
+$('broker-global').onclick = () => selectBroker('global');
+selectBroker(brokerKey);
 
 // ---------- crypto: password -> topic id + AES-GCM key ----------
 const enc = new TextEncoder(), dec = new TextDecoder();
@@ -151,14 +178,11 @@ class MqttClient {
     ws.onopen = () => {
       const variable = concatBytes(
         mqttString('MQTT'),
-        new Uint8Array([4, 0x02 | 0x04 | 0x20, 0, 30]) // clean session + will + will retain, keepalive 30s
+        new Uint8Array([4, this.willTopic ? (0x02 | 0x04 | 0x20) : 0x02, 0, 30])
       );
-      const payload = concatBytes(
-        mqttString(this.clientId),
-        mqttString(this.willTopic),
-        new Uint8Array([0, 0]) // empty will payload clears retained state
-      );
-      ws.send(mqttPacket(1, 0, concatBytes(variable, payload)));
+      const parts = [mqttString(this.clientId)];
+      if (this.willTopic) parts.push(mqttString(this.willTopic), new Uint8Array([0, 0]));
+      ws.send(mqttPacket(1, 0, concatBytes(variable, ...parts)));
     };
     ws.onmessage = (ev) => this.onData(new Uint8Array(ev.data));
     ws.onclose = () => this.onClose && this.onClose();
@@ -182,9 +206,9 @@ class MqttClient {
       const type = buf[0] >> 4, flags = buf[0] & 15;
       const body = buf.slice(idx, idx + len);
       this.buffer = buf.slice(idx + len);
-      if (type === 2) { // CONNACK
+      if (type === 2) {
         if (body[1] === 0 && this.onConnect) this.onConnect();
-      } else if (type === 3) { // PUBLISH
+      } else if (type === 3) {
         const topicLen = (body[0] << 8) | body[1];
         const topic = dec.decode(body.slice(2, 2 + topicLen));
         let off = 2 + topicLen;
@@ -207,52 +231,118 @@ class MqttClient {
   }
   close() {
     clearInterval(this.pingTimer);
+    this.onClose = null;
     try { this.ws.send(mqttPacket(14, 0, new Uint8Array(0))); } catch {}
     try { this.ws.close(); } catch {}
   }
 }
+
+// ---------- latency self-test (data capture) ----------
+const probeResults = {};
+async function probeBroker(key, samples = 8) {
+  const topic = 'mp-probe/' + rand(10, 'abcdefghjkmnpqrstuvwxyz23456789');
+  const client = new MqttClient(BROKERS[key].url, 'mp-probe-' + rand(6, 'abcdefghjkmnpqrstuvwxyz23456789'), null);
+  const rtts = [];
+  let waiter = null;
+  const t0 = performance.now();
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('timeout')), 8000);
+    client.onConnect = () => { clearTimeout(timer); resolve(); };
+    client.onClose = () => { clearTimeout(timer); reject(new Error('closed')); };
+    client.connect();
+  });
+  const connectMs = Math.round(performance.now() - t0);
+  client.onMessage = () => { if (waiter) { waiter(); waiter = null; } };
+  client.subscribe([topic]);
+  await sleep(400);
+  for (let i = 0; i < samples; i++) {
+    const start = performance.now();
+    const echoed = new Promise((r) => { waiter = r; });
+    client.publish(topic, enc.encode('p' + i), false);
+    const ok = await Promise.race([echoed.then(() => true), sleep(2500).then(() => false)]);
+    if (ok) rtts.push(Math.round(performance.now() - start));
+    await sleep(80);
+  }
+  client.close();
+  if (!rtts.length) throw new Error('no echo');
+  const sorted = [...rtts].sort((a, b) => a - b);
+  return {
+    connectMs, samples: rtts,
+    min: sorted[0],
+    median: sorted[Math.floor(sorted.length / 2)],
+    p95: sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))],
+    max: sorted[sorted.length - 1],
+  };
+}
+async function runProbes() {
+  for (const key of Object.keys(BROKERS)) {
+    const label = $('broker-' + key).querySelector('span');
+    try {
+      const r = await probeBroker(key);
+      probeResults[key] = r;
+      label.textContent = `延迟约 ${r.median} ms`;
+    } catch {
+      probeResults[key] = null;
+      label.textContent = '连不上';
+    }
+  }
+  // Creator auto-picks the faster line; guest keeps the invite's line.
+  if (!isGuest && probeResults.cn && probeResults.global) {
+    selectBroker(probeResults.cn.median <= probeResults.global.median ? 'cn' : 'global');
+  } else if (!isGuest && probeResults.cn && !probeResults.global) selectBroker('cn');
+  else if (!isGuest && !probeResults.cn && probeResults.global) selectBroker('global');
+}
+runProbes();
 
 // ---------- game ----------
 const canvas = $('game'), ctx = canvas.getContext('2d');
 const myId = rand(8, 'abcdefghjkmnpqrstuvwxyz23456789');
 const me = { x: 120 + Math.random() * (ARENA.w - 240), y: 120 + Math.random() * (ARENA.h - 240), score: 0 };
 const players = new Map();
+const pingSamples = [];
 let star = null, mqtt = null, aesKey = null, topicBase = '', password = '', myName = '玩家';
-let brokerIdx = 0, reconnectMs = 1000, entered = false, starTimer = null;
+let reconnectMs = 1000, entered = false, starTimer = null, connectStartedAt = 0, gameConnectMs = null;
 
 function myColor() {
   let h = 0;
   for (const c of myId) h = (h * 31 + c.charCodeAt(0)) >>> 0;
   return COLORS[h % COLORS.length];
 }
+const mqttReady = () => mqtt && mqtt.ws && mqtt.ws.readyState === 1;
 async function publishState() {
-  if (!mqtt || !mqtt.ws || mqtt.ws.readyState !== 1) return;
+  if (!mqttReady()) return;
   const payload = await encryptJSON(aesKey, {
     name: myName, color: myColor(), x: Math.round(me.x), y: Math.round(me.y),
     score: me.score, ts: Date.now(),
   });
   mqtt.publish(`${topicBase}/state/${myId}`, payload, true);
 }
+async function publishPos() {
+  if (!mqttReady()) return;
+  const payload = await encryptJSON(aesKey, { x: Math.round(me.x), y: Math.round(me.y) });
+  mqtt.publish(`${topicBase}/pos/${myId}`, payload, false);
+}
 async function publishStar() {
-  if (!mqtt || !mqtt.ws || mqtt.ws.readyState !== 1) return;
+  if (!mqttReady()) return;
   star = { x: 60 + Math.random() * (ARENA.w - 120), y: 60 + Math.random() * (ARENA.h - 120) };
   const payload = await encryptJSON(aesKey, { ...star, ts: Date.now(), by: myId });
   mqtt.publish(`${topicBase}/star`, payload, true);
 }
 async function publishPing() {
-  if (!mqtt || !mqtt.ws || mqtt.ws.readyState !== 1) return;
+  if (!mqttReady()) return;
   const payload = await encryptJSON(aesKey, { ts: performance.now() });
   mqtt.publish(`${topicBase}/ping/${myId}`, payload, false);
 }
 
 function connectMqtt() {
-  const url = BROKERS[brokerIdx % BROKERS.length];
-  mqtt = new MqttClient(url, 'mp-' + myId + '-' + rand(4, 'abcdefghjkmnpqrstuvwxyz23456789'), `${topicBase}/state/${myId}`);
+  connectStartedAt = performance.now();
+  mqtt = new MqttClient(BROKERS[brokerKey].url, 'mp-' + myId + '-' + rand(4, 'abcdefghjkmnpqrstuvwxyz23456789'), `${topicBase}/state/${myId}`);
   mqtt.onConnect = () => {
+    gameConnectMs = Math.round(performance.now() - connectStartedAt);
     $('status').textContent = '已连接';
     $('status').className = 'pill ok';
     reconnectMs = 1000;
-    mqtt.subscribe([`${topicBase}/state/+`, `${topicBase}/star`, `${topicBase}/ping/${myId}`]);
+    mqtt.subscribe([`${topicBase}/state/+`, `${topicBase}/pos/+`, `${topicBase}/star`, `${topicBase}/ping/${myId}`]);
     publishState();
     clearTimeout(starTimer);
     starTimer = setTimeout(() => { if (!star) publishStar(); }, 1500);
@@ -261,7 +351,6 @@ function connectMqtt() {
     if (!entered) return;
     $('status').textContent = '断开，重连中…';
     $('status').className = 'pill bad';
-    brokerIdx++;
     setTimeout(connectMqtt, reconnectMs);
     reconnectMs = Math.min(reconnectMs * 2, 8000);
   };
@@ -273,7 +362,10 @@ function connectMqtt() {
         if (typeof s.x === 'number' && typeof s.y === 'number') star = { x: s.x, y: s.y };
       } else if (topic === `${topicBase}/ping/${myId}`) {
         const p = await decryptJSON(aesKey, payload);
-        $('ping').textContent = Math.round(performance.now() - p.ts);
+        pingSamples.push(Math.round(performance.now() - p.ts));
+        if (pingSamples.length > 30) pingSamples.shift();
+        const sorted = [...pingSamples].sort((a, b) => a - b);
+        $('ping').textContent = sorted[Math.floor(sorted.length / 2)];
       } else if (topic.startsWith(`${topicBase}/state/`)) {
         const id = topic.slice(topicBase.length + 7);
         if (payload.length === 0) { players.delete(id); return; }
@@ -284,11 +376,22 @@ function connectMqtt() {
           name: String(s.name || '玩家').slice(0, 16),
           color: /^#[0-9a-f]{6}$/i.test(s.color) ? s.color : '#cccccc',
           x: prev ? prev.x : s.x, y: prev ? prev.y : s.y,
-          tx: Math.max(16, Math.min(ARENA.w - 16, s.x)),
-          ty: Math.max(16, Math.min(ARENA.h - 16, s.y)),
+          tx: prev && Date.now() - prev.posAt < 300 ? prev.tx : Math.max(16, Math.min(ARENA.w - 16, s.x)),
+          ty: prev && Date.now() - prev.posAt < 300 ? prev.ty : Math.max(16, Math.min(ARENA.h - 16, s.y)),
           score: Number(s.score) || 0,
           seenAt: Date.now(),
+          posAt: prev ? prev.posAt : 0,
         });
+      } else if (topic.startsWith(`${topicBase}/pos/`)) {
+        const id = topic.slice(topicBase.length + 5);
+        if (id === myId || payload.length === 0) return;
+        const s = await decryptJSON(aesKey, payload);
+        const p = players.get(id);
+        if (!p || typeof s.x !== 'number' || typeof s.y !== 'number') return;
+        p.tx = Math.max(16, Math.min(ARENA.w - 16, s.x));
+        p.ty = Math.max(16, Math.min(ARENA.h - 16, s.y));
+        p.seenAt = Date.now();
+        p.posAt = Date.now();
       }
     } catch { /* wrong password or garbage payload: ignore */ }
   };
@@ -303,6 +406,7 @@ $('enterBtn').onclick = async () => {
   localStorage.setItem('mp-name', myName);
   localStorage.setItem('mp-pass-' + room, password);
   params.set('room', room);
+  params.set('broker', brokerKey);
   history.replaceState(null, '', location.pathname + '?' + params.toString());
   $('roomCode').textContent = room;
   $('whoami').textContent = '你：' + myName;
@@ -317,8 +421,8 @@ $('enterBtn').onclick = async () => {
 
 $('copyBtn').onclick = async (e) => {
   if (!entered) { alert('先进入房间，再复制邀请'); return; }
-  const link = location.origin + location.pathname + '?room=' + room;
-  const text = `联机小方块邀请\n链接：${link}\n房间密码：${password}\n（打开链接后输入密码进入）`;
+  const link = `${location.origin}${location.pathname}?room=${room}&broker=${brokerKey}`;
+  const text = `联机小方块邀请\n链接：${link}\n房间密码：${password}\n（打开链接后输入密码进入，线路不要改）`;
   try {
     await navigator.clipboard.writeText(text);
     e.target.textContent = '已复制，去发给朋友吧';
@@ -326,8 +430,31 @@ $('copyBtn').onclick = async (e) => {
   setTimeout(() => (e.target.textContent = '复制邀请（链接+密码）'), 2500);
 };
 
+$('reportBtn').onclick = async (e) => {
+  const fmt = (r) => r ? `连接 ${r.connectMs}ms，延迟 min/median/p95/max = ${r.min}/${r.median}/${r.p95}/${r.max} ms，样本 [${r.samples.join(', ')}]` : '连不上';
+  const sorted = [...pingSamples].sort((a, b) => a - b);
+  const inGame = sorted.length
+    ? `min/median/p95/max = ${sorted[0]}/${sorted[Math.floor(sorted.length / 2)]}/${sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))]}/${sorted[sorted.length - 1]} ms，样本 [${pingSamples.join(', ')}]`
+    : '暂无样本（进房间后等几秒再复制）';
+  const text = [
+    '联机小方块延迟报告',
+    '时间：' + new Date().toLocaleString('zh-CN', { hour12: false }),
+    '设备：' + navigator.userAgent,
+    '国内线路测速：' + fmt(probeResults.cn),
+    '全球线路测速：' + fmt(probeResults.global),
+    `当前线路：${BROKERS[brokerKey].name}，进房连接耗时 ${gameConnectMs ?? '--'} ms`,
+    '游戏内延迟：' + inGame,
+    '在线人数：' + Math.max(players.size, entered ? 1 : 0),
+  ].join('\n');
+  try {
+    await navigator.clipboard.writeText(text);
+    e.target.textContent = '已复制报告';
+  } catch { prompt('复制这份报告：', text); }
+  setTimeout(() => (e.target.textContent = '复制延迟报告'), 2500);
+};
+
 addEventListener('beforeunload', () => {
-  if (mqtt && mqtt.ws && mqtt.ws.readyState === 1) {
+  if (mqttReady()) {
     mqtt.publish(`${topicBase}/state/${myId}`, new Uint8Array(0), true);
     mqtt.close();
   }
@@ -346,7 +473,7 @@ canvas.addEventListener('pointermove', (e) => { if (dragTarget) dragTarget = can
 canvas.addEventListener('pointerup', () => { dragTarget = null; });
 canvas.addEventListener('pointercancel', () => { dragTarget = null; });
 
-let lastTime = performance.now(), lastSend = 0, lastPing = 0, lastEat = 0, lastPrune = 0;
+let lastTime = performance.now(), lastPos = 0, lastState = 0, lastPing = 0, lastEat = 0, lastPrune = 0;
 function frame(now) {
   const dt = Math.min((now - lastTime) / 1000, 0.05);
   lastTime = now;
@@ -365,8 +492,9 @@ function frame(now) {
     me.x = Math.max(16, Math.min(ARENA.w - 16, me.x + (vx / mag) * 260 * dt));
     me.y = Math.max(16, Math.min(ARENA.h - 16, me.y + (vy / mag) * 260 * dt));
   }
-  if (entered && now - lastSend > (moving ? 100 : 1000)) { lastSend = now; publishState(); }
-  if (entered && now - lastPing > 2000) { lastPing = now; publishPing(); }
+  if (entered && moving && now - lastPos > 66) { lastPos = now; publishPos(); }
+  if (entered && now - lastState > 1000) { lastState = now; publishState(); }
+  if (entered && now - lastPing > 1000) { lastPing = now; publishPing(); }
   if (entered && star && now - lastEat > 200 && Math.hypot(me.x - star.x, me.y - star.y) < 40) {
     lastEat = now;
     me.score += 1;
@@ -417,8 +545,8 @@ function frame(now) {
   if (entered) {
     for (const [id, p] of players) {
       if (id === myId) continue;
-      p.x += (p.tx - p.x) * 0.3;
-      p.y += (p.ty - p.y) * 0.3;
+      p.x += (p.tx - p.x) * 0.35;
+      p.y += (p.ty - p.y) * 0.35;
       drawPlayer(p.x, p.y, p.color, `${p.name} · ${p.score}★`, false);
     }
     drawPlayer(me.x, me.y, myColor(), `${myName}（你）· ${me.score}★`, true);

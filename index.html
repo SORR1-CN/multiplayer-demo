@@ -230,7 +230,7 @@ class MqttClient {
     }, 20000);
   }
   onData(chunk) {
-    this.buffer = concatBytes(this.buffer, chunk);
+    this.buffer = this.buffer.length ? concatBytes(this.buffer, chunk) : chunk;
     for (;;) {
       const buf = this.buffer;
       if (buf.length < 2) return;
@@ -933,11 +933,11 @@ async function sendGame(kind){
   return p&&p.inputSeed===seed?[p.seq,Math.max(0,Math.round(performance.now()-p.seen))]:null
  }),grace,seed,drops,round,phase,winner,tanks,beams,shots:packShots()})
  // Bound encrypted snapshot size under the relay's 8192-byte limit.
- const packed=JSON.parse(JSON.stringify(data,(k,v)=>typeof v==='number'&&!Number.isInteger(v)?Math.round(v*1000)/1000:v))
+ const packed=JSON.parse(JSON.stringify(data,(k,v)=>typeof v==='number'&&!Number.isInteger(v)?Math.round(v*100)/100:v))
  sendFrame(kind,await encryptJSON(aesKey,packed),kind==='state')
 }
 function publishState(){return sendGame('state')}
-async function onFrame(kind,id,payload){
+async function onFrameRaw(kind,id,payload){
  try{
  if(kind==='ping'){recordPing(performance.now()-(await decryptJSON(aesKey,payload)).ts);return}
  if(id===myId||kind==='star')return
@@ -1008,6 +1008,15 @@ setInterval(()=>{
  }
 },40)
 $('legend').innerHTML=skills.slice(1).map((name,i)=>'<span style="color:'+ink[i+1]+'"><svg viewBox="-15 -15 30 30"><path fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" d="'+paths[i+1]+'"/></svg>'+name+'</span>').join('')
+
+const frameQueue=new Map(),frameBusy=new Set()
+function onFrame(kind,id,payload){
+ const key=kind+':'+id
+ frameQueue.set(key,[kind,id,payload])
+ if(frameBusy.has(key))return
+ frameBusy.add(key)
+ ;(async()=>{while(frameQueue.has(key)){const f=frameQueue.get(key);frameQueue.delete(key);await onFrameRaw(f[0],f[1],f[2])}frameBusy.delete(key)})()
+}
 const g=ctx
 function box(x,y,w,h,c,r=0){g.fillStyle=c;g.beginPath();g.roundRect(x,y,w,h,r);g.fill()}
 function label(s,x,y,size,c='#fff'){g.fillStyle=c;g.font='bold '+size+'px "Microsoft YaHei",sans-serif';g.textAlign='center';g.fillText(s,x,y)}
@@ -1112,10 +1121,13 @@ function frame(now){
  draw(dt);requestAnimationFrame(frame)
 }
 requestAnimationFrame(frame)
+let lastInputAt=0
 setInterval(()=>{
  if(!entered||!pair)return
- let marker=JSON.stringify(side?[seed,control()]:[tanks,shots,phase,winner,drops,grace,beams])
- if(marker!==lastSend||dirty){sendGame('pos');lastSend=marker;dirty=false}
+ if(!side){sendGame('pos');dirty=false;return}
+ let marker=JSON.stringify([seed,control()])
+ let now=performance.now()
+ if(marker!==lastSend||dirty||now-lastInputAt>200){sendGame('pos');lastSend=marker;dirty=false;lastInputAt=now}
 },1000/15)
 setInterval(()=>{if(entered){publishState();publishPing()}},1000)
 

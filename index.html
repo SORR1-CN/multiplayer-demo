@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<!-- 联机小方块 v3: 四线路并行测速（frp 本机 / Render / EMQX 新加坡 / EMQX 全球）+ 连不上自动切线 -->
+<!-- 折光战车 v3: 四线路并行测速（frp 本机 / Render / EMQX 新加坡 / EMQX 全球）+ 连不上自动切线 -->
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>联机小方块 · 私密房间</title>
+<title>折光战车 · 私密房间</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; background: #10131c; color: #e8eaf2; min-height: 100vh; display: flex; flex-direction: column; align-items: center; padding: 12px; gap: 10px; }
@@ -34,11 +34,23 @@
   .brokerBtn.sel { border-color: #ffd166; color: #ffd166; }
   .brokerBtn.sel b { color: #ffd166; }
   .hidden { display: none !important; }
+
+canvas{cursor:crosshair}body,.overlay{background:radial-gradient(ellipse at 20% 15%,#153658,transparent 55%),radial-gradient(ellipse at 95% 90%,#502433,transparent 55%),#080f20}
+.card{background:#101a30;max-width:460px;gap:10px;border-color:#354562;box-shadow:0 25px 80px #02071299}
+.card h1{font-size:33px;font-style:italic;letter-spacing:3px;color:#59e3ff}
+.card h1:after{content:" // 01";color:#ff795a}
+button,#enterBtn{border-radius:9px}#enterBtn,#solo{padding:12px;font-size:16px}
+#enterBtn{background:#52e3ff}input{min-width:0}
+#pad,#fire{display:none;touch-action:none;user-select:none;-webkit-user-select:none;position:fixed;bottom:30px;border-radius:50%;background:#192a49bc;border:2px solid #6489ad;width:110px;height:110px;align-items:center;justify-content:center}
+#pad{left:7px}#pad i{border-radius:50%;background:#55dbff;width:44px;height:44px}
+#fire{right:7px;color:#ffac8e;border-color:#ff795a;font-weight:bold}#fire:active{background:#973721}
+@media(pointer:coarse),(max-width:700px){#pad,#fire{display:flex}.meta{gap:3px}.pill,button{font-size:11px;padding:4px 7px}}
+@media(max-height:550px) and (orientation:landscape){body{padding:2px;gap:2px}.title,.hint,#whoami,#reportBtn{display:none}#copyBtn{position:fixed;left:3px;top:40px;width:90px}.bar{justify-content:center}canvas{width:min(calc(100vw - 196px),calc((100dvh - 36px)*1.6))}#pad,#fire{width:90px;height:90px}}
 </style>
 </head>
 <body>
   <div class="bar">
-    <div class="title">联机小方块</div>
+    <div class="title">折光战车</div>
     <div class="meta">
       <span class="pill">房间 <b id="roomCode">----</b></span>
       <span class="pill">在线 <b id="count">0</b> 人</span>
@@ -55,12 +67,12 @@
     </div>
   </div>
   <canvas id="game" width="960" height="600"></canvas>
-  <div class="hint">WASD / 方向键移动，手机按住拖动，吃星星得分。<br>房间消息经密码派生密钥加密后才发出：没有密码的人即使截获流量也读不出内容、进不了房间。如果一直只有你一个人，多半是密码和朋友输的不一致，或者两人线路不一致（看顶部「线路」是否相同）。</div>
+  <div class="hint">鼠标指引行进方向，左键开火　·　也可用 WASD + 空格　·　反弹会误伤自己，场上最多 4 发<br>手机建议横屏，左侧摇杆控制方向，右侧按住连发。<button id="mute" class="ghost">静音</button> <button onclick="location.reload()" class="ghost">返回大厅</button></div><div id="pad"><i></i></div><div id="fire">发射</div>
 
   <div class="overlay" id="overlay">
     <div class="card">
-      <h1>进入私密房间</h1>
-      <p id="overlayHint">设一个房间密码，把链接和密码分别发给朋友。两人输同一个密码才能看见彼此。</p>
+      <h1>折光战车</h1>
+      <p id="overlayHint">2 至 6 人弹射混战  /  先得 5 分获胜。进入房间后复制邀请给好友，或先挑战训练机。</p>
       <label class="field">房间号
         <input id="roomInput" maxlength="12" autocomplete="off">
       </label>
@@ -81,7 +93,7 @@
           <button class="brokerBtn" id="broker-global" type="button"><b>全球线路</b><span>测速中…</span></button>
         </div>
       </div>
-      <button id="enterBtn" disabled style="opacity:.55">测速中…</button>
+      <button id="solo" class="ghost">单人陪练　↗</button><button id="enterBtn" disabled style="opacity:.55">测速中…</button>
     </div>
   </div>
 
@@ -92,7 +104,7 @@ const params0 = new URLSearchParams(location.search);
 const relayParam = (params0.get('relay') || '').replace(/[^A-Za-z0-9.\-:]/g, '');
 // 本机穿透线路：页面从中转服务同源打开时直接用当前域名；
 // 在 GitHub Pages 上打开时用邀请链接带的 relay 参数。
-const frpHost = relayParam || (location.hostname.endsWith('github.io') ? '' : location.host);
+const frpHost = relayParam || (location.protocol==='file:'?'www.h067a9a7e.nyat.app:24713':'') || (location.hostname.endsWith('github.io') ? '' : location.host);
 const LINES = {
   frp: { name: '本机穿透', type: 'relay', host: frpHost },
   render: { name: '新加坡中转', type: 'relay', host: 'mp-relay-oedf.onrender.com' },
@@ -413,25 +425,6 @@ function sendFrame(kind, payload, retain) {
   else if (kind === 'star') transport.publish(`${topicBase}/star`, payload, retain);
   else transport.publish(`${topicBase}/${kind}/${myId}`, payload, retain);
 }
-async function publishState() {
-  if (!transportReady()) return;
-  const payload = await encryptJSON(aesKey, {
-    name: myName, color: myColor(), x: Math.round(me.x), y: Math.round(me.y),
-    score: me.score, ts: Date.now(),
-  });
-  sendFrame('state', payload, true);
-}
-async function publishPos() {
-  if (!transportReady()) return;
-  const payload = await encryptJSON(aesKey, { x: Math.round(me.x), y: Math.round(me.y) });
-  sendFrame('pos', payload, false);
-}
-async function publishStar() {
-  if (!transportReady()) return;
-  star = { x: 60 + Math.random() * (ARENA.w - 120), y: 60 + Math.random() * (ARENA.h - 120) };
-  const payload = await encryptJSON(aesKey, { ...star, ts: Date.now(), by: myId });
-  sendFrame('star', payload, true);
-}
 async function publishPing() {
   if (!transportReady()) return;
   if (LINES[brokerKey].type === 'relay') { transport.ping(performance.now()); return; }
@@ -443,46 +436,6 @@ function recordPing(rtt) {
   if (pingSamples.length > 30) pingSamples.shift();
   const sorted = [...pingSamples].sort((a, b) => a - b);
   $('ping').textContent = sorted[Math.floor(sorted.length / 2)];
-}
-
-async function onFrame(kind, fromId, payload) {
-  try {
-    if (kind === 'leave') { players.delete(fromId); return; }
-    if (kind === 'star') {
-      if (payload.length === 0) return;
-      const s = await decryptJSON(aesKey, payload);
-      if (typeof s.x === 'number' && typeof s.y === 'number') star = { x: s.x, y: s.y };
-    } else if (kind === 'ping') {
-      const p = await decryptJSON(aesKey, payload);
-      recordPing(performance.now() - p.ts);
-    } else if (kind === 'state') {
-      const id = fromId;
-      if (payload.length === 0) { players.delete(id); return; }
-      const s = await decryptJSON(aesKey, payload);
-      if (typeof s.x !== 'number' || typeof s.y !== 'number') return;
-      const prev = players.get(id);
-      players.set(id, {
-        name: String(s.name || '玩家').slice(0, 16),
-        color: /^#[0-9a-f]{6}$/i.test(s.color) ? s.color : '#cccccc',
-        x: prev ? prev.x : s.x, y: prev ? prev.y : s.y,
-        tx: prev && Date.now() - prev.posAt < 300 ? prev.tx : Math.max(16, Math.min(ARENA.w - 16, s.x)),
-        ty: prev && Date.now() - prev.posAt < 300 ? prev.ty : Math.max(16, Math.min(ARENA.h - 16, s.y)),
-        score: Number(s.score) || 0,
-        seenAt: Date.now(),
-        posAt: prev ? prev.posAt : 0,
-      });
-    } else if (kind === 'pos') {
-      const id = fromId;
-      if (id === myId || payload.length === 0) return;
-      const s = await decryptJSON(aesKey, payload);
-      const p = players.get(id);
-      if (!p || typeof s.x !== 'number' || typeof s.y !== 'number') return;
-      p.tx = Math.max(16, Math.min(ARENA.w - 16, s.x));
-      p.ty = Math.max(16, Math.min(ARENA.h - 16, s.y));
-      p.seenAt = Date.now();
-      p.posAt = Date.now();
-    }
-  } catch { /* wrong password or garbage payload: ignore */ }
 }
 
 function connectTransport() {
@@ -511,7 +464,7 @@ function connectTransport() {
     fellBack = true;
     selectBroker(alive.sort((a, b) => probeResults[a].median - probeResults[b].median)[0]);
     params.set('broker', brokerKey);
-    history.replaceState(null, '', location.pathname + '?' + params.toString());
+    if(location.protocol!=='file:') history.replaceState(null, '', location.pathname + '?' + params.toString());
     $('status').textContent = '原线路连不上，已自动切线';
     $('status').className = 'pill bad';
     if (transport) transport.close();
@@ -528,7 +481,6 @@ function connectTransport() {
     }
     publishState();
     clearTimeout(starTimer);
-    starTimer = setTimeout(() => { if (!star) publishStar(); }, 1500);
   };
   transport.onClose = () => {
     if (!entered) return;
@@ -566,10 +518,10 @@ $('enterBtn').onclick = async () => {
 $('copyBtn').onclick = async (e) => {
   if (!entered) { alert('先进入房间，再复制邀请'); return; }
   const base = brokerKey === 'frp' && frpHost
-    ? `https://${frpHost}/`
+    ? `${location.protocol}//${frpHost}/`
     : `${location.origin}${location.pathname}`;
-  const link = `${base}?room=${room}&broker=${brokerKey}`;
-  const text = `联机小方块邀请\n链接：${link}\n房间密码：${password}\n（打开链接后输入密码进入，线路不要改）`;
+  const link = location.protocol==='file:' ? '双方打开同一份游戏文件，房间号 '+room+'，线路 '+LINES[brokerKey].name : `${base}?room=${room}&broker=${brokerKey}`;
+  const text = `折光战车邀请\n链接：${link}\n房间密码：${password}\n（打开链接后输入密码进入，线路不要改）`;
   try {
     await navigator.clipboard.writeText(text);
     e.target.textContent = '已复制，去发给朋友吧';
@@ -584,13 +536,13 @@ $('reportBtn').onclick = async (e) => {
     ? `min/median/p95/max = ${sorted[0]}/${sorted[Math.floor(sorted.length / 2)]}/${sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))]}/${sorted[sorted.length - 1]} ms，样本 [${pingSamples.join(', ')}]`
     : '暂无样本（进房间后等几秒再复制）';
   const text = [
-    '联机小方块延迟报告',
+    '折光战车延迟报告',
     '时间：' + new Date().toLocaleString('zh-CN', { hour12: false }),
     '设备：' + navigator.userAgent,
     ...Object.keys(LINES).map((k) => `${LINES[k].name}测速：` + fmt(probeResults[k])),
     `当前线路：${BROKERS[brokerKey].name}，进房连接耗时 ${gameConnectMs ?? '--'} ms`,
     '游戏内延迟：' + inGame,
-    '在线人数：' + Math.max(players.size, entered ? 1 : 0),
+    '在线人数：' + players.size + Number(entered),
   ].join('\n');
   try {
     await navigator.clipboard.writeText(text);
@@ -606,106 +558,209 @@ addEventListener('beforeunload', () => {
   }
 });
 
-const keys = {};
-let dragTarget = null;
-addEventListener('keydown', (e) => { keys[e.key.toLowerCase()] = true; });
-addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
-function canvasPos(e) {
-  const r = canvas.getBoundingClientRect();
-  return { x: (e.clientX - r.left) / r.width * ARENA.w, y: (e.clientY - r.top) / r.height * ARENA.h };
+const names=['蓝','橙','紫','黄','绿','粉']
+let roster=[]
+let solo=false, pair='', side=0, seq=0, round=0, phase=0, winner=-1, shots=[], tanks=[], walls=[], sparks=[],lastSend='', lastBeat=0,dirty=true, fireNo=0, heard=0
+const C=['#49e3ff','#ff7856','#bda0ff','#ffe276','#6bf4a9','#ff8fc5'], PI=Math.PI, keys={}, clamp=(v,l,h)=>Math.max(l,Math.min(h,v))
+let sound,muted=false
+function tone(h,d=.09){
+ if(!sound||muted)return
+ let o=sound.createOscillator(),g=sound.createGain()
+ o.type='triangle';o.frequency.value=h;o.frequency.exponentialRampToValueAtTime(h*.32,sound.currentTime+d)
+ g.gain.value=.16;g.gain.exponentialRampToValueAtTime(.001,sound.currentTime+d)
+ o.connect(g).connect(sound.destination);o.start();o.stop(sound.currentTime+d)
 }
-canvas.addEventListener('pointerdown', (e) => { dragTarget = canvasPos(e); canvas.setPointerCapture(e.pointerId); });
-canvas.addEventListener('pointermove', (e) => { if (dragTarget) dragTarget = canvasPos(e); });
-canvas.addEventListener('pointerup', () => { dragTarget = null; });
-canvas.addEventListener('pointercancel', () => { dragTarget = null; });
-
-let lastTime = performance.now(), lastPos = 0, lastState = 0, lastPing = 0, lastEat = 0, lastPrune = 0;
-function frame(now) {
-  const dt = Math.min((now - lastTime) / 1000, 0.05);
-  lastTime = now;
-  let vx = 0, vy = 0;
-  if (keys['a'] || keys['arrowleft']) vx -= 1;
-  if (keys['d'] || keys['arrowright']) vx += 1;
-  if (keys['w'] || keys['arrowup']) vy -= 1;
-  if (keys['s'] || keys['arrowdown']) vy += 1;
-  if (dragTarget) {
-    const dx = dragTarget.x - me.x, dy = dragTarget.y - me.y, d = Math.hypot(dx, dy);
-    if (d > 8) { vx = dx / d; vy = dy / d; }
-  }
-  const mag = Math.hypot(vx, vy);
-  const moving = mag > 0 && entered;
-  if (moving) {
-    me.x = Math.max(16, Math.min(ARENA.w - 16, me.x + (vx / mag) * 260 * dt));
-    me.y = Math.max(16, Math.min(ARENA.h - 16, me.y + (vy / mag) * 260 * dt));
-  }
-  if (entered && moving && now - lastPos > 66) { lastPos = now; publishPos(); }
-  if (entered && now - lastState > 1000) { lastState = now; publishState(); }
-  if (entered && now - lastPing > 1000) { lastPing = now; publishPing(); }
-  if (entered && star && now - lastEat > 200 && Math.hypot(me.x - star.x, me.y - star.y) < 40) {
-    lastEat = now;
-    me.score += 1;
-    publishStar();
-    publishState();
-  }
-  if (now - lastPrune > 1000) {
-    lastPrune = now;
-    for (const [id, p] of players) if (id !== myId && now - p.seenAt > 7000) players.delete(id);
-    $('count').textContent = entered ? Math.max(players.size, 1) : 0;
-  }
-
-  ctx.clearRect(0, 0, ARENA.w, ARENA.h);
-  ctx.strokeStyle = 'rgba(255,255,255,0.05)';
-  ctx.lineWidth = 1;
-  for (let x = 0; x <= ARENA.w; x += 60) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, ARENA.h); ctx.stroke(); }
-  for (let y = 0; y <= ARENA.h; y += 60) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(ARENA.w, y); ctx.stroke(); }
-
-  if (star && entered) {
-    const pulse = 1 + Math.sin(now / 220) * 0.15;
-    ctx.save();
-    ctx.translate(star.x, star.y);
-    ctx.scale(pulse, pulse);
-    ctx.fillStyle = '#ffe66d';
-    ctx.beginPath();
-    for (let i = 0; i < 10; i++) {
-      const r = i % 2 === 0 ? 18 : 8;
-      const a = (i / 10) * Math.PI * 2 - Math.PI / 2;
-      const px = Math.cos(a) * r, py = Math.sin(a) * r;
-      i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
-    }
-    ctx.closePath(); ctx.fill();
-    ctx.restore();
-  }
-
-  const drawPlayer = (x, y, color, label, isMe) => {
-    ctx.fillStyle = color;
-    ctx.beginPath(); ctx.roundRect(x - 16, y - 16, 32, 32, 8); ctx.fill();
-    if (isMe) {
-      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.roundRect(x - 16, y - 16, 32, 32, 8); ctx.stroke();
-    }
-    ctx.fillStyle = '#e8eaf2';
-    ctx.font = '14px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText(label, x, y - 26);
-  };
-  if (entered) {
-    for (const [id, p] of players) {
-      if (id === myId) continue;
-      p.x += (p.tx - p.x) * 0.35;
-      p.y += (p.ty - p.y) * 0.35;
-      drawPlayer(p.x, p.y, p.color, `${p.name} · ${p.score}★`, false);
-    }
-    drawPlayer(me.x, me.y, myColor(), `${myName}（你）· ${me.score}★`, true);
-    if (players.size <= 1) {
-      ctx.fillStyle = 'rgba(232,234,242,0.55)';
-      ctx.font = '18px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('等朋友进来…把邀请链接和密码发给他', ARENA.w / 2, ARENA.h / 2 + 70);
-    }
-  }
-  requestAnimationFrame(frame);
+document.addEventListener('pointerdown',()=>{if(window.AudioContext){sound??=new AudioContext();sound.resume()}},{passive:true})
+$('mute').onclick=()=>{$('mute').textContent=(muted=!muted)?'开启声音':'静音'}
+$('solo').onclick=()=>{solo=true;myName='我';$('overlay').classList.add('hidden');$('status').textContent='陪练';$('copyBtn').hidden=$('reportBtn').hidden=true;sync()}
+function sync(){
+ let ids=solo?[myId,'CPU']:[myId,...players.keys()].sort()
+ $('count').textContent=solo?1:ids.length
+ roster=ids;let next=ids.length>=2&&ids.length<=6?ids.join(':'):''
+ if(pair!==next){pair=next;side=ids.indexOf(myId);round=0;start([0,0]);lastSend='';dirty=true}
+ $('whoami').textContent=!next?(ids.length>6?'房间超过六人，请多余玩家退出':'等待对手 · 请确认密码与线路一致'):'你是'+names[side]+'方 · '+myName+'  /  '+(solo?'训练机':ids.filter(id=>id!==myId).map(id=>players.get(id).name).join('、'))
 }
-requestAnimationFrame(frame);
-</script>
-</body>
-</html>
+function layout(){
+ walls=[[0,60,960,10],[0,590,960,10],[0,60,10,540],[950,60,10,540]]
+ const sets=[
+ [[185,70,16,170],[105,412,170,16],[322,190,16,185],[453,132,54,65],[410,322,70,16]],
+ [[140,198,170,16],[222,320,16,170],[375,70,16,155],[375,300,16,115],[390,300,90,16]],
+ [[140,220,16,202],[155,220,105,16],[325,158,16,185],[245,448,160,16],[472,216,16,114]]]
+ for(const [x,y,w,h] of sets[(round-1)%3])walls.push([x,y,w,h],[960-x-w,660-y-h,w,h])
+}
+function start(score){
+ round++;layout();shots=[];phase=2.5;winner=-1;dirty=true
+ tanks=Array.from({length:Math.max(2,roster.length)},(_,i)=>({x:i%2?870:90,y:[330,330,125,535,535,125][i],a:i%2*PI,s:score[i]||0,cd:0,dead:false}))
+ heard=roster.map(id=>players.get(id)?.n||0)
+}
+function burst(x,y,c,n){
+ for(let i=0;i<n;i++){let a=Math.random()*PI*2,v=40+Math.random()*160;sparks.push({x,y,c,u:v*Math.cos(a),v:v*Math.sin(a),t:.15+Math.random()*.3})}
+}
+function collision(x,y,r){return walls.some(([l,t,w,h])=>x>l-r&&x<l+w+r&&y>t-r&&y<t+h+r)}
+let stick=null,holding=false,target=null
+function point(e){
+ if(e.pointerType!=='mouse')return
+ let r=canvas.getBoundingClientRect()
+ target={x:(e.clientX-r.left)*960/r.width,y:(e.clientY-r.top)*600/r.height}
+}
+canvas.onpointermove=point
+canvas.onpointerleave=()=>target=null
+canvas.onpointerdown=e=>{if(e.pointerType==='mouse'&&e.button===0){point(e);holding=true;fireNo++}}
+addEventListener('pointerup',e=>{if(e.pointerType==='mouse')holding=false})
+addEventListener('pointercancel',e=>{if(e.pointerType==='mouse')holding=false})
+
+function control(){
+ let u=+(keys.w||keys.arrowup||false)-(keys.s||keys.arrowdown||0),v=+(keys.d||keys.arrowright||false)-(keys.a||keys.arrowleft||0)
+ if(target&&pair&&!u&&!v){
+ let p=tanks[side],dx=target.x-p.x,dy=target.y-p.y,d=Math.hypot(dx,dy)
+ if(d>14){let z=Math.atan2(dy,dx)-p.a;v=clamp(Math.atan2(Math.sin(z),Math.cos(z))*5,-1,1);u=Math.cos(z)>.74?Math.min(1,(d-14)/40):0}
+ }
+ if(stick&&pair){let diff=stick.a-tanks[side].a;v=clamp(Math.atan2(Math.sin(diff),Math.cos(diff))*4,-1,1);u=Math.cos(diff)>.75?1:0}
+ return {u,v,f:!!keys[' ']||holding,n:fireNo}
+}
+addEventListener('keydown',e=>{if(!solo&&!entered)return;let k=e.key.toLowerCase();if(k===' '||k.startsWith('arrow'))e.preventDefault();if(k===' '&&!keys[k])fireNo++;keys[k]=1})
+addEventListener('keyup',e=>keys[e.key.toLowerCase()]=0)
+addEventListener('blur',()=>{for(let k in keys)keys[k]=0;holding=false;stick=null;target=null})
+let pad=$('pad'),fire=$('fire')
+pad.onpointerdown=e=>{pad.setPointerCapture(e.pointerId);steer(e)}
+function steer(e){let r=pad.getBoundingClientRect(),x=e.clientX-r.left-r.width/2,y=e.clientY-r.top-r.height/2;stick=Math.hypot(x,y)>8?{a:Math.atan2(y,x)}:null;pad.firstChild.style.transform='translate('+clamp(x,-30,30)+'px,'+clamp(y,-30,30)+'px)'}
+pad.onpointermove=e=>{if(pad.hasPointerCapture(e.pointerId))steer(e)}
+pad.onlostpointercapture=()=>{stick=null;pad.firstChild.style.transform=''}
+fire.onpointerdown=e=>{fire.setPointerCapture(e.pointerId);holding=true;fireNo++}
+fire.onlostpointercapture=()=>holding=false
+function drive(p,c,dt){
+ p.a+=c.v*3.55*dt
+ let x=p.x+Math.cos(p.a)*c.u*148*dt,y=p.y+Math.sin(p.a)*c.u*148*dt
+ if(!collision(x,p.y,17))p.x=x
+ if(!collision(p.x,y,17))p.y=y
+}
+function bot(p){
+ let dx=tanks[0].x-p.x,dy=tanks[0].y-p.y,d=Math.hypot(dx,dy),clear=true
+ for(let i=0;i<d;i+=6)if(collision(p.x+dx*i/d,p.y+dy*i/d,5)){clear=false;break}
+ let angle=Math.atan2(dy,dx)
+ if(!clear){
+ let best=Infinity
+ for(let k=0;k<16;k++){let a=k*PI/8,x=p.x+Math.cos(a)*51,y=p.y+Math.sin(a)*51
+ if(collision(x,y,18)||collision((x+p.x)/2,(y+p.y)/2,18))continue
+ let cost=Math.hypot(x-tanks[0].x,y-tanks[0].y)-30*Math.cos(a-p.a)+70*Math.sin(a+performance.now()/1450)
+ if(cost<best){best=cost;angle=a}}
+ }
+ let z=angle-p.a
+ return {v:clamp(Math.atan2(Math.sin(z),Math.cos(z))*3,-1,1),u:Math.cos(z)>.8&&(!clear||d>240)?1:0,f:clear?Math.cos(z)>.997:Math.random()<.003}
+}
+function tick(dt){
+ if(!pair)return
+ if(phase>0){if(side===0){phase=Math.max(0,phase-dt);if(!phase&&winner>=0)start(tanks.some(p=>p.s>=5)?[0,0]:tanks.map(p=>p.s))}return}
+ if(side){if(!tanks[side].dead)drive(tanks[side],control(),dt);return}
+ 
+ tanks.forEach((p,i)=>{
+ if(p.dead)return
+ let c=i?(solo?bot(p):players.get(roster[i])):control()
+ drive(p,c,dt);p.cd=Math.max(0,p.cd-dt)
+ let tap=i&&!solo&&c.n!==heard[i]
+ if(tap)heard[i]=c.n
+ if((c.f||tap)&&!p.cd&&shots.filter(b=>b.i===i).length<4){
+ let u=Math.cos(p.a),v=Math.sin(p.a)
+ shots.push({i,x:p.x+u*10,y:p.y+v*10,u:u*315,v:v*315,t:0,b:0});p.cd=i&&solo?1.05:.46;tone(245)
+ }
+ })
+ bullets: for(let q of shots){
+ q.t+=dt
+ for(let axis of ['x','y']){
+ let k=axis==='x'?'u':'v',old=q[axis];q[axis]+=q[k]*dt
+ if(collision(q.x,q.y,5)){q[axis]=old;q[k]*=-1;q.b++;burst(q.x,q.y,'#ffdf84',5);tone(780,.045)}
+ }
+ for(let i=0;i<tanks.length;i++){
+ let p=tanks[i]
+ if(p.dead)continue
+ if(q.i===i&&!q.b&&q.t<.13)continue
+ if(Math.hypot(p.x-q.x,p.y-q.y)<21){
+ p.dead=true;q.t=9;let alive=tanks.filter(t=>!t.dead);if(alive.length===1){winner=tanks.indexOf(alive[0]);tanks[winner].s++;phase=tanks[winner].s===5?4:1.85}
+ burst(p.x,p.y,C[i],55);tone(115,.4);dirty=true;if(winner>=0)return;continue bullets
+ }
+ }
+ }
+ shots=shots.filter(q=>q.t<5&&q.b<9)
+}
+async function sendGame(kind){
+ if(!transportReady()||solo)return
+ const c=control(), data={game:'arc1',seq:++seq,name:myName,...c,pair}
+ if(pair&&!side)Object.assign(data,{round,phase,winner,tanks,shots})
+ sendFrame(kind,await encryptJSON(aesKey,data),kind==='state')
+}
+function publishState(){return sendGame('state')}
+async function onFrame(kind,id,payload){
+ try{
+ if(kind==='ping'){recordPing(performance.now()-(await decryptJSON(aesKey,payload)).ts);return}
+ if(id===myId||kind==='star')return
+ if(kind==='leave'||!payload.length){players.delete(id);sync();return}
+ let d=await decryptJSON(aesKey,payload), prev=players.get(id)
+ if(d.game!=='arc1'||!Number.isSafeInteger(d.seq)||prev&&prev.seq>=d.seq||!prev&&players.size>=8)return
+ players.set(id,{seq:d.seq,name:String(d.name).slice(0,16),seen:performance.now(),u:clamp(+d.u||0,-1,1),v:clamp(+d.v||0,-1,1),f:!!d.f,n:d.n});sync()
+ if(!prev)publishState()
+ if(!side||!pair||pair!==d.pair||!Array.isArray(d.tanks)||d.tanks.length!==roster.length||!Array.isArray(d.shots)||d.shots.length>24)return
+ if(!Number.isSafeInteger(d.round)||d.round<1||!Number.isFinite(d.phase)||!Number.isInteger(d.winner)||d.winner< -1||d.winner>=roster.length)return
+ if(![...d.tanks,...d.shots].every(p=>p.x>=0&&p.x<=960&&p.y>=0&&p.y<=600&&Number.isFinite(p.x)&&Number.isFinite(p.y)))return
+ if(!d.tanks.every(p=>Number.isFinite(p.a)&&Number.isSafeInteger(p.s))||!d.shots.every(q=>[0,1].includes(q.i)&&Number.isFinite(q.u)&&Number.isFinite(q.v)))return
+ if(d.round!==round){round=d.round;layout()}
+ d.tanks.forEach((p,i)=>{if(p.dead&&!tanks[i].dead){burst(p.x,p.y,C[i],55);tone(115,.4)}})
+ if(d.shots.length>shots.length)tone(245)
+ if(!phase&&!d.phase&&!d.tanks[side].dead){let p=d.tanks[side],l=tanks[side]
+ if(Math.hypot(l.x-p.x,l.y-p.y)<50){p.x+=(l.x-p.x)*.68;p.y+=(l.y-p.y)*.68;p.a+=Math.sin(l.a-p.a)*.7}}
+ tanks=d.tanks;phase=d.phase;winner=d.winner;shots=d.shots
+ }catch{}
+}
+const g=ctx
+function box(x,y,w,h,c,r=0){g.fillStyle=c;g.beginPath();g.roundRect(x,y,w,h,r);g.fill()}
+function label(s,x,y,size,c='#fff'){g.fillStyle=c;g.font='bold '+size+'px "Microsoft YaHei",sans-serif';g.textAlign='center';g.fillText(s,x,y)}
+function tank(p,i){
+ let c=C[i]
+ g.save();g.translate(p.x,p.y);g.rotate(p.a)
+ box(-20,-16,40,36,'#060b18',8)
+ for(let y of [-16,9]){box(-19,y,38,8,'#46546c',2);for(let x=-16;x<19;x+=6)box(x,y,3,7,'#8296a9')}
+ box(-17,-11,34,22,c,5);box(-14,-8,6,16,'#142337',2)
+ box(3,-5,26,10,'#091729',2);box(4,-3,24,6,c);box(23,-5,6,10,'#effbff',1)
+ box(-9,-10,21,20,'#15223a',9);box(-7,-8,17,16,c,8);box(-4,-6,9,4,'#ffffffaa',2)
+ g.restore()
+ if(i===side&&pair)label('▼',p.x,p.y-27,12,c)
+}
+function draw(dt){
+ box(0,0,960,600,'#111a30')
+ for(let x=0;x<960;x+=30)box(x,60,1,540,'#1c2941')
+ for(let y=60;y<600;y+=30)box(0,y,960,1,'#1c2941')
+ tanks.forEach((p,i)=>{
+ let x=62+i*102
+ label(names[i]+' '+p.s+(i===side?' ◀':''),x,30,20,p.dead?'#64728b':C[i])
+ for(let k=0;k<4;k++)box(x-30+k*16,40,12,6,k<4-shots.filter(b=>b.i===i).length?C[i]:'#33405a',2)
+ })
+ label(['折光港','双回廊','风车阵'][(round-1)%3]+'   /   第 '+round+' 局   ·   先得 5 分',786,37,18,'#c5d4ef')
+ for(let [x,y,w,h] of walls){box(x-2,y+3,w+4,h+4,'#070d1e',4);box(x,y,w,h,'#455979',3);box(x,y,w,3,'#819aba',1);box(x+2,y+3,3,h-5,'#596f90')}
+ if(target&&pair){g.strokeStyle=C[side];g.beginPath();g.arc(target.x,target.y,10,0,PI*2);g.stroke()}
+ tanks.forEach((p,i)=>{if(!p.dead)tank(p,i)})
+ for(let q of shots){g.shadowColor=C[q.i];g.shadowBlur=14;box(q.x-6,q.y-6,12,12,C[q.i],6);box(q.x-3,q.y-3,6,6,'white',3);g.shadowBlur=0}
+ sparks=sparks.filter(p=>(p.t-=dt)>0)
+ for(let p of sparks){p.x+=p.u*dt;p.y+=p.v*dt;box(p.x,p.y,4,4,p.c)}
+ if(!pair||phase>0){
+ box(296,282,368,96,'#071025ee',12)
+ label(!pair?(players.size>5?'房间已超员':'等待另一位玩家'):winner<0?'准备   '+Math.ceil(phase):names[winner]+'方'+(tanks[winner].s===5?' 赢得比赛！':' 得分！'),480,325,28,winner<0?'#ffde7b':C[winner])
+ label(!pair?'分享邀请 · 双方选择同一线路':winner<0?'注意反弹，击中自己也会出局':'下一局自动开始',480,356,16,'#b4c5df')
+ }
+}
+start([0,0])
+let last=performance.now()
+function frame(now){
+ let dt=Math.min(.08,(now-last)/1000);last=now
+ for(let [id,p] of players)if(now-p.seen>4600){players.delete(id);sync()}
+ for(let left=dt;left>0;left-=1/120)tick(Math.min(left,1/120))
+ draw(dt);requestAnimationFrame(frame)
+}
+requestAnimationFrame(frame)
+setInterval(()=>{
+ if(!entered||!pair)return
+ let marker=JSON.stringify(side?control():[tanks,shots,phase,winner])
+ if(marker!==lastSend||dirty){sendGame('pos');lastSend=marker;dirty=false}
+},1000/15)
+setInterval(()=>{if(entered){publishState();publishPing()}},1000)
+
+
+</script></body></html>

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- 联机小方块 v2: 国内 broker 优先 + 延迟自测 + 位置/状态分通道 -->
+<!-- 联机小方块 v2.1: 双线路并行测速 + 连不上自动切线 + 位置/状态分通道 -->
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
@@ -79,7 +79,7 @@
           <button class="brokerBtn" id="broker-global" type="button"><b>全球线路</b><span>测速中…</span></button>
         </div>
       </div>
-      <button id="enterBtn">进入房间</button>
+      <button id="enterBtn" disabled style="opacity:.55">测速中…</button>
     </div>
   </div>
 
@@ -246,7 +246,7 @@ async function probeBroker(key, samples = 8) {
   let waiter = null;
   const t0 = performance.now();
   await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('timeout')), 8000);
+    const timer = setTimeout(() => reject(new Error('timeout')), 5000);
     client.onConnect = () => { clearTimeout(timer); resolve(); };
     client.onClose = () => { clearTimeout(timer); reject(new Error('closed')); };
     client.connect();
@@ -275,7 +275,7 @@ async function probeBroker(key, samples = 8) {
   };
 }
 async function runProbes() {
-  for (const key of Object.keys(BROKERS)) {
+  await Promise.all(Object.keys(BROKERS).map(async (key) => {
     const label = $('broker-' + key).querySelector('span');
     try {
       const r = await probeBroker(key);
@@ -285,12 +285,19 @@ async function runProbes() {
       probeResults[key] = null;
       label.textContent = '连不上';
     }
-  }
-  // Creator auto-picks the faster line; guest keeps the invite's line.
-  if (!isGuest && probeResults.cn && probeResults.global) {
+  }));
+  const other = brokerKey === 'cn' ? 'global' : 'cn';
+  if (!probeResults[brokerKey] && probeResults[other]) {
+    // Selected line is dead here: both sides apply the same rule and converge.
+    selectBroker(other);
+    $('overlayHint').textContent = '原线路在你这边连不上，已自动切到能通的线路。记得让朋友也刷新页面，确认两人「线路」一致。';
+  } else if (!isGuest && probeResults.cn && probeResults.global) {
     selectBroker(probeResults.cn.median <= probeResults.global.median ? 'cn' : 'global');
-  } else if (!isGuest && probeResults.cn && !probeResults.global) selectBroker('cn');
-  else if (!isGuest && !probeResults.cn && probeResults.global) selectBroker('global');
+  }
+  const btn = $('enterBtn');
+  btn.disabled = false;
+  btn.style.opacity = '';
+  btn.textContent = '进入房间';
 }
 runProbes();
 
@@ -302,6 +309,7 @@ const players = new Map();
 const pingSamples = [];
 let star = null, mqtt = null, aesKey = null, topicBase = '', password = '', myName = '玩家';
 let reconnectMs = 1000, entered = false, starTimer = null, connectStartedAt = 0, gameConnectMs = null;
+let fellBack = false, watchdog = null;
 
 function myColor() {
   let h = 0;
@@ -337,7 +345,21 @@ async function publishPing() {
 function connectMqtt() {
   connectStartedAt = performance.now();
   mqtt = new MqttClient(BROKERS[brokerKey].url, 'mp-' + myId + '-' + rand(4, 'abcdefghjkmnpqrstuvwxyz23456789'), `${topicBase}/state/${myId}`);
+  clearTimeout(watchdog);
+  watchdog = setTimeout(() => {
+    if (!entered || fellBack) return;
+    fellBack = true;
+    const other = brokerKey === 'cn' ? 'global' : 'cn';
+    selectBroker(other);
+    params.set('broker', brokerKey);
+    history.replaceState(null, '', location.pathname + '?' + params.toString());
+    $('status').textContent = '原线路连不上，已自动切线';
+    $('status').className = 'pill bad';
+    if (mqtt) mqtt.close();
+    connectMqtt();
+  }, 8000);
   mqtt.onConnect = () => {
+    clearTimeout(watchdog);
     gameConnectMs = Math.round(performance.now() - connectStartedAt);
     $('status').textContent = '已连接';
     $('status').className = 'pill ok';

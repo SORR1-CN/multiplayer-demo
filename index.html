@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>联机小方块 · 私密房间</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; background: #10131c; color: #e8eaf2; min-height: 100vh; display: flex; flex-direction: column; align-items: center; padding: 12px; gap: 10px; }
+  .bar { width: 100%; max-width: 960px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+  .title { font-size: 17px; font-weight: 700; }
+  .meta { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; font-size: 13px; color: #aab0c4; }
+  .pill { background: #1b2030; border: 1px solid #2b3249; border-radius: 999px; padding: 4px 10px; }
+  .pill b { color: #ffd166; }
+  button { background: #ffd166; color: #1a1a1a; border: 0; border-radius: 999px; padding: 7px 16px; font-size: 13px; font-weight: 700; cursor: pointer; }
+  button.ghost { background: #1b2030; color: #e8eaf2; border: 1px solid #2b3249; }
+  button:active { transform: scale(.97); }
+  canvas { width: 100%; max-width: 960px; aspect-ratio: 960 / 600; background: #161b29; border: 1px solid #2b3249; border-radius: 14px; touch-action: none; }
+  .hint { font-size: 13px; color: #8b92ab; text-align: center; line-height: 1.7; max-width: 960px; }
+  #status.ok { color: #06d6a0; }
+  #status.bad { color: #ef476f; }
+  .overlay { position: fixed; inset: 0; background: rgba(8,10,16,.82); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 10; }
+  .card { width: 100%; max-width: 400px; background: #171c2b; border: 1px solid #2b3249; border-radius: 18px; padding: 22px; display: flex; flex-direction: column; gap: 14px; }
+  .card h1 { font-size: 19px; }
+  .card p { font-size: 13px; color: #aab0c4; line-height: 1.7; }
+  .field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: #aab0c4; }
+  .field input { background: #10131c; border: 1px solid #2b3249; color: #e8eaf2; border-radius: 10px; padding: 10px 12px; font-size: 15px; outline: none; width: 100%; }
+  .row { display: flex; gap: 8px; }
+  .row input { flex: 1; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+  <div class="bar">
+    <div class="title">联机小方块</div>
+    <div class="meta">
+      <span class="pill">房间 <b id="roomCode">----</b></span>
+      <span class="pill">在线 <b id="count">0</b> 人</span>
+      <span class="pill">延迟 <b id="ping">--</b> ms</span>
+      <span class="pill" id="status">未进入</span>
+    </div>
+  </div>
+  <div class="bar">
+    <div class="meta"><span id="whoami"></span></div>
+    <button id="copyBtn" class="ghost">复制邀请（链接+密码）</button>
+  </div>
+  <canvas id="game" width="960" height="600"></canvas>
+  <div class="hint">WASD / 方向键移动，手机按住拖动，吃星星得分。<br>房间消息经密码派生密钥加密后才发出：没有密码的人即使截获流量也读不出内容、进不了房间。如果一直只有你一个人，多半是密码和朋友输的不一致。</div>
+
+  <div class="overlay" id="overlay">
+    <div class="card">
+      <h1>进入私密房间</h1>
+      <p id="overlayHint">设一个房间密码，把链接和密码分别发给朋友。两人输同一个密码才能看见彼此。</p>
+      <label class="field">房间号
+        <input id="roomInput" maxlength="12" autocomplete="off">
+      </label>
+      <label class="field">房间密码
+        <span class="row">
+          <input id="passInput" type="text" autocomplete="off" placeholder="输入密码">
+          <button id="genPass" class="ghost" type="button">随机生成</button>
+        </span>
+      </label>
+      <label class="field">昵称
+        <input id="nameInput" maxlength="16" autocomplete="off" placeholder="你的名字">
+      </label>
+      <button id="enterBtn">进入房间</button>
+    </div>
+  </div>
+
+<script>
+'use strict';
+const ARENA = { w: 960, h: 600 };
+const BROKERS = [
+  'wss://broker.emqx.io:8084/mqtt',
+  'wss://broker-cn.emqx.io:8084/mqtt',
+];
+const COLORS = ['#ffd166', '#06d6a0', '#ef476f', '#4cc9f0', '#f78c6b', '#b388ff', '#80ed99', '#ff9f1c'];
+const $ = (id) => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+const rand = (n, chars) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => chars[b % chars.length]).join('');
+
+let room = (params.get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
+const isGuest = !!room;
+if (!room) room = rand(6, 'ABCDEFGHJKMNPQRSTUVWXYZ23456789');
+$('roomInput').value = room;
+$('roomCode').textContent = room;
+$('nameInput').value = localStorage.getItem('mp-name') || '';
+$('passInput').value = localStorage.getItem('mp-pass-' + room) || (isGuest ? '' : rand(10, 'abcdefghjkmnpqrstuvwxyz23456789'));
+if (isGuest) $('overlayHint').textContent = '朋友邀请你进房间，输入他给你的房间密码，两人密码一致才能看见彼此。';
+$('genPass').onclick = () => { $('passInput').value = rand(12, 'abcdefghjkmnpqrstuvwxyz23456789'); };
+
+// ---------- crypto: password -> topic id + AES-GCM key ----------
+const enc = new TextEncoder(), dec = new TextDecoder();
+async function derive(roomCode, password) {
+  const base = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt: enc.encode('mp1|' + roomCode), iterations: 150000, hash: 'SHA-256' },
+    base, 512);
+  const bytes = new Uint8Array(bits);
+  const topicId = [...bytes.slice(0, 20)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  const key = await crypto.subtle.importKey('raw', bytes.slice(32, 64), 'AES-GCM', false, ['encrypt', 'decrypt']);
+  return { topicId, key };
+}
+async function encryptJSON(key, obj) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, enc.encode(JSON.stringify(obj)));
+  const out = new Uint8Array(12 + ct.byteLength);
+  out.set(iv); out.set(new Uint8Array(ct), 12);
+  return out;
+}
+async function decryptJSON(key, payload) {
+  const iv = payload.slice(0, 12), ct = payload.slice(12);
+  const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ct);
+  return JSON.parse(dec.decode(pt));
+}
+
+// ---------- minimal MQTT 3.1.1 over WebSocket ----------
+function mqttString(s) {
+  const b = enc.encode(s);
+  const out = new Uint8Array(2 + b.length);
+  out[0] = b.length >> 8; out[1] = b.length & 255; out.set(b, 2);
+  return out;
+}
+function mqttPacket(type, flags, body) {
+  const parts = [type << 4 | flags];
+  let len = body.length;
+  do { let d = len % 128; len = Math.floor(len / 128); if (len > 0) d |= 128; parts.push(d); } while (len > 0);
+  const out = new Uint8Array(parts.length + body.length);
+  out.set(parts); out.set(body, parts.length);
+  return out;
+}
+function concatBytes(...arrs) {
+  const total = arrs.reduce((n, a) => n + a.length, 0);
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const a of arrs) { out.set(a, off); off += a.length; }
+  return out;
+}
+
+class MqttClient {
+  constructor(url, clientId, willTopic) {
+    this.url = url; this.clientId = clientId; this.willTopic = willTopic;
+    this.buffer = new Uint8Array(0);
+    this.packetId = 1;
+    this.onMessage = null; this.onConnect = null; this.onClose = null;
+  }
+  connect() {
+    const ws = new WebSocket(this.url, 'mqtt');
+    ws.binaryType = 'arraybuffer';
+    this.ws = ws;
+    ws.onopen = () => {
+      const variable = concatBytes(
+        mqttString('MQTT'),
+        new Uint8Array([4, 0x02 | 0x04 | 0x20, 0, 30]) // clean session + will + will retain, keepalive 30s
+      );
+      const payload = concatBytes(
+        mqttString(this.clientId),
+        mqttString(this.willTopic),
+        new Uint8Array([0, 0]) // empty will payload clears retained state
+      );
+      ws.send(mqttPacket(1, 0, concatBytes(variable, payload)));
+    };
+    ws.onmessage = (ev) => this.onData(new Uint8Array(ev.data));
+    ws.onclose = () => this.onClose && this.onClose();
+    ws.onerror = () => { try { ws.close(); } catch {} };
+    this.pingTimer = setInterval(() => {
+      if (ws.readyState === 1) ws.send(mqttPacket(12, 0, new Uint8Array(0)));
+    }, 20000);
+  }
+  onData(chunk) {
+    this.buffer = concatBytes(this.buffer, chunk);
+    for (;;) {
+      const buf = this.buffer;
+      if (buf.length < 2) return;
+      let len = 0, mult = 1, idx = 1, digit;
+      do {
+        if (idx >= buf.length) return;
+        digit = buf[idx++];
+        len += (digit & 127) * mult; mult *= 128;
+      } while (digit & 128);
+      if (buf.length < idx + len) return;
+      const type = buf[0] >> 4, flags = buf[0] & 15;
+      const body = buf.slice(idx, idx + len);
+      this.buffer = buf.slice(idx + len);
+      if (type === 2) { // CONNACK
+        if (body[1] === 0 && this.onConnect) this.onConnect();
+      } else if (type === 3) { // PUBLISH
+        const topicLen = (body[0] << 8) | body[1];
+        const topic = dec.decode(body.slice(2, 2 + topicLen));
+        let off = 2 + topicLen;
+        if (((flags >> 1) & 3) > 0) off += 2;
+        if (this.onMessage) this.onMessage(topic, body.slice(off));
+      }
+    }
+  }
+  subscribe(topics) {
+    const id = this.packetId++;
+    const body = concatBytes(
+      new Uint8Array([id >> 8, id & 255]),
+      ...topics.map((t) => concatBytes(mqttString(t), new Uint8Array([0])))
+    );
+    this.ws.send(mqttPacket(8, 2, body));
+  }
+  publish(topic, payload, retain) {
+    const body = concatBytes(mqttString(topic), payload);
+    this.ws.send(mqttPacket(3, retain ? 1 : 0, body));
+  }
+  close() {
+    clearInterval(this.pingTimer);
+    try { this.ws.send(mqttPacket(14, 0, new Uint8Array(0))); } catch {}
+    try { this.ws.close(); } catch {}
+  }
+}
+
+// ---------- game ----------
+const canvas = $('game'), ctx = canvas.getContext('2d');
+const myId = rand(8, 'abcdefghjkmnpqrstuvwxyz23456789');
+const me = { x: 120 + Math.random() * (ARENA.w - 240), y: 120 + Math.random() * (ARENA.h - 240), score: 0 };
+const players = new Map();
+let star = null, mqtt = null, aesKey = null, topicBase = '', password = '', myName = '玩家';
+let brokerIdx = 0, reconnectMs = 1000, entered = false, starTimer = null;
+
+function myColor() {
+  let h = 0;
+  for (const c of myId) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return COLORS[h % COLORS.length];
+}
+async function publishState() {
+  if (!mqtt || !mqtt.ws || mqtt.ws.readyState !== 1) return;
+  const payload = await encryptJSON(aesKey, {
+    name: myName, color: myColor(), x: Math.round(me.x), y: Math.round(me.y),
+    score: me.score, ts: Date.now(),
+  });
+  mqtt.publish(`${topicBase}/state/${myId}`, payload, true);
+}
+async function publishStar() {
+  if (!mqtt || !mqtt.ws || mqtt.ws.readyState !== 1) return;
+  star = { x: 60 + Math.random() * (ARENA.w - 120), y: 60 + Math.random() * (ARENA.h - 120) };
+  const payload = await encryptJSON(aesKey, { ...star, ts: Date.now(), by: myId });
+  mqtt.publish(`${topicBase}/star`, payload, true);
+}
+async function publishPing() {
+  if (!mqtt || !mqtt.ws || mqtt.ws.readyState !== 1) return;
+  const payload = await encryptJSON(aesKey, { ts: performance.now() });
+  mqtt.publish(`${topicBase}/ping/${myId}`, payload, false);
+}
+
+function connectMqtt() {
+  const url = BROKERS[brokerIdx % BROKERS.length];
+  mqtt = new MqttClient(url, 'mp-' + myId + '-' + rand(4, 'abcdefghjkmnpqrstuvwxyz23456789'), `${topicBase}/state/${myId}`);
+  mqtt.onConnect = () => {
+    $('status').textContent = '已连接';
+    $('status').className = 'pill ok';
+    reconnectMs = 1000;
+    mqtt.subscribe([`${topicBase}/state/+`, `${topicBase}/star`, `${topicBase}/ping/${myId}`]);
+    publishState();
+    clearTimeout(starTimer);
+    starTimer = setTimeout(() => { if (!star) publishStar(); }, 1500);
+  };
+  mqtt.onClose = () => {
+    if (!entered) return;
+    $('status').textContent = '断开，重连中…';
+    $('status').className = 'pill bad';
+    brokerIdx++;
+    setTimeout(connectMqtt, reconnectMs);
+    reconnectMs = Math.min(reconnectMs * 2, 8000);
+  };
+  mqtt.onMessage = async (topic, payload) => {
+    try {
+      if (topic === `${topicBase}/star`) {
+        if (payload.length === 0) return;
+        const s = await decryptJSON(aesKey, payload);
+        if (typeof s.x === 'number' && typeof s.y === 'number') star = { x: s.x, y: s.y };
+      } else if (topic === `${topicBase}/ping/${myId}`) {
+        const p = await decryptJSON(aesKey, payload);
+        $('ping').textContent = Math.round(performance.now() - p.ts);
+      } else if (topic.startsWith(`${topicBase}/state/`)) {
+        const id = topic.slice(topicBase.length + 7);
+        if (payload.length === 0) { players.delete(id); return; }
+        const s = await decryptJSON(aesKey, payload);
+        if (typeof s.x !== 'number' || typeof s.y !== 'number') return;
+        const prev = players.get(id);
+        players.set(id, {
+          name: String(s.name || '玩家').slice(0, 16),
+          color: /^#[0-9a-f]{6}$/i.test(s.color) ? s.color : '#cccccc',
+          x: prev ? prev.x : s.x, y: prev ? prev.y : s.y,
+          tx: Math.max(16, Math.min(ARENA.w - 16, s.x)),
+          ty: Math.max(16, Math.min(ARENA.h - 16, s.y)),
+          score: Number(s.score) || 0,
+          seenAt: Date.now(),
+        });
+      }
+    } catch { /* wrong password or garbage payload: ignore */ }
+  };
+  mqtt.connect();
+}
+
+$('enterBtn').onclick = async () => {
+  room = $('roomInput').value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12) || room;
+  password = $('passInput').value.trim();
+  myName = ($('nameInput').value.trim() || '玩家').slice(0, 16);
+  if (password.length < 6) { alert('密码至少 6 位，长一点更安全'); return; }
+  localStorage.setItem('mp-name', myName);
+  localStorage.setItem('mp-pass-' + room, password);
+  params.set('room', room);
+  history.replaceState(null, '', location.pathname + '?' + params.toString());
+  $('roomCode').textContent = room;
+  $('whoami').textContent = '你：' + myName;
+  const derived = await derive(room, password);
+  aesKey = derived.key;
+  topicBase = 'mp1/' + derived.topicId;
+  entered = true;
+  $('overlay').classList.add('hidden');
+  $('status').textContent = '连接中…';
+  connectMqtt();
+};
+
+$('copyBtn').onclick = async (e) => {
+  if (!entered) { alert('先进入房间，再复制邀请'); return; }
+  const link = location.origin + location.pathname + '?room=' + room;
+  const text = `联机小方块邀请\n链接：${link}\n房间密码：${password}\n（打开链接后输入密码进入）`;
+  try {
+    await navigator.clipboard.writeText(text);
+    e.target.textContent = '已复制，去发给朋友吧';
+  } catch { prompt('复制这段发给朋友：', text); }
+  setTimeout(() => (e.target.textContent = '复制邀请（链接+密码）'), 2500);
+};
+
+addEventListener('beforeunload', () => {
+  if (mqtt && mqtt.ws && mqtt.ws.readyState === 1) {
+    mqtt.publish(`${topicBase}/state/${myId}`, new Uint8Array(0), true);
+    mqtt.close();
+  }
+});
+
+const keys = {};
+let dragTarget = null;
+addEventListener('keydown', (e) => { keys[e.key.toLowerCase()] = true; });
+addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
+function canvasPos(e) {
+  const r = canvas.getBoundingClientRect();
+  return { x: (e.clientX - r.left) / r.width * ARENA.w, y: (e.clientY - r.top) / r.height * ARENA.h };
+}
+canvas.addEventListener('pointerdown', (e) => { dragTarget = canvasPos(e); canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener('pointermove', (e) => { if (dragTarget) dragTarget = canvasPos(e); });
+canvas.addEventListener('pointerup', () => { dragTarget = null; });
+canvas.addEventListener('pointercancel', () => { dragTarget = null; });
+
+let lastTime = performance.now(), lastSend = 0, lastPing = 0, lastEat = 0, lastPrune = 0;
+function frame(now) {
+  const dt = Math.min((now - lastTime) / 1000, 0.05);
+  lastTime = now;
+  let vx = 0, vy = 0;
+  if (keys['a'] || keys['arrowleft']) vx -= 1;
+  if (keys['d'] || keys['arrowright']) vx += 1;
+  if (keys['w'] || keys['arrowup']) vy -= 1;
+  if (keys['s'] || keys['arrowdown']) vy += 1;
+  if (dragTarget) {
+    const dx = dragTarget.x - me.x, dy = dragTarget.y - me.y, d = Math.hypot(dx, dy);
+    if (d > 8) { vx = dx / d; vy = dy / d; }
+  }
+  const mag = Math.hypot(vx, vy);
+  const moving = mag > 0 && entered;
+  if (moving) {
+    me.x = Math.max(16, Math.min(ARENA.w - 16, me.x + (vx / mag) * 260 * dt));
+    me.y = Math.max(16, Math.min(ARENA.h - 16, me.y + (vy / mag) * 260 * dt));
+  }
+  if (entered && now - lastSend > (moving ? 100 : 1000)) { lastSend = now; publishState(); }
+  if (entered && now - lastPing > 2000) { lastPing = now; publishPing(); }
+  if (entered && star && now - lastEat > 200 && Math.hypot(me.x - star.x, me.y - star.y) < 40) {
+    lastEat = now;
+    me.score += 1;
+    publishStar();
+    publishState();
+  }
+  if (now - lastPrune > 1000) {
+    lastPrune = now;
+    for (const [id, p] of players) if (id !== myId && now - p.seenAt > 7000) players.delete(id);
+    $('count').textContent = entered ? Math.max(players.size, 1) : 0;
+  }
+
+  ctx.clearRect(0, 0, ARENA.w, ARENA.h);
+  ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+  ctx.lineWidth = 1;
+  for (let x = 0; x <= ARENA.w; x += 60) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, ARENA.h); ctx.stroke(); }
+  for (let y = 0; y <= ARENA.h; y += 60) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(ARENA.w, y); ctx.stroke(); }
+
+  if (star && entered) {
+    const pulse = 1 + Math.sin(now / 220) * 0.15;
+    ctx.save();
+    ctx.translate(star.x, star.y);
+    ctx.scale(pulse, pulse);
+    ctx.fillStyle = '#ffe66d';
+    ctx.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const r = i % 2 === 0 ? 18 : 8;
+      const a = (i / 10) * Math.PI * 2 - Math.PI / 2;
+      const px = Math.cos(a) * r, py = Math.sin(a) * r;
+      i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py);
+    }
+    ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+
+  const drawPlayer = (x, y, color, label, isMe) => {
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.roundRect(x - 16, y - 16, 32, 32, 8); ctx.fill();
+    if (isMe) {
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.roundRect(x - 16, y - 16, 32, 32, 8); ctx.stroke();
+    }
+    ctx.fillStyle = '#e8eaf2';
+    ctx.font = '14px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(label, x, y - 26);
+  };
+  if (entered) {
+    for (const [id, p] of players) {
+      if (id === myId) continue;
+      p.x += (p.tx - p.x) * 0.3;
+      p.y += (p.ty - p.y) * 0.3;
+      drawPlayer(p.x, p.y, p.color, `${p.name} · ${p.score}★`, false);
+    }
+    drawPlayer(me.x, me.y, myColor(), `${myName}（你）· ${me.score}★`, true);
+    if (players.size <= 1) {
+      ctx.fillStyle = 'rgba(232,234,242,0.55)';
+      ctx.font = '18px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('等朋友进来…把邀请链接和密码发给他', ARENA.w / 2, ARENA.h / 2 + 70);
+    }
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

@@ -1,0 +1,1 @@
+{"description":"Opaque encrypted WebSocket relay for multiplayer-demo","engines":{"node":">=18"},"main":"server.js","name":"mp-relay","private":true,"scripts":{"start":"node server.js"},"version":"1.0.0"}

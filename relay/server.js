@@ -6,6 +6,14 @@
 // latest retained state/star frame per player for late joiners.
 const http = require('http');
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+
+// Game page served same-origin so an frp tunnel only has to expose this
+// one port: page + WebSocket share the tunnel address (https via the
+// tunnel's auto-HTTPS gives the secure context WebCrypto needs).
+let pageHtml = null;
+try { pageHtml = fs.readFileSync(path.join(__dirname, 'index.html')); } catch {}
 
 const PORT = process.env.PORT || 8792;
 const MAX_PER_ROOM = 16;
@@ -127,6 +135,12 @@ const server = http.createServer((req, res) => {
     res.end(JSON.stringify({ ok: true, rooms: rooms.size, conns }));
     return;
   }
+  if ((url.pathname === '/' || url.pathname === '/index.html') && pageHtml) {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(pageHtml);
+    return;
+  }
+  if (url.pathname === '/favicon.ico') { res.writeHead(204); res.end(); return; }
   res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
   res.end('mp-relay ok');
 });
